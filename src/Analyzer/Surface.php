@@ -6,6 +6,7 @@ use Laravel\Surveyor\Analysis\Scope;
 use Laravel\Surveyor\Analyzed\ClassLikeResult;
 use Laravel\Surveyor\Analyzed\MethodResult;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
+use PhpToken;
 use Throwable;
 
 /**
@@ -39,7 +40,7 @@ class Surface
         if ($result instanceof MethodResult) {
             $lines = [...$lines, ...static::methodLines('method '.$result->name(), $result)];
         } elseif ($result instanceof ClassLikeResult) {
-            $lines = [...$lines, ...static::classLines($result)];
+            $lines = [...$lines, ...static::classLines($result), 'docblocks '.static::docBlocksHash($scope->fullPath())];
         } else {
             // Some files record nothing observable. An enum is the common case:
             // its cases are never analyzed, dependents read them off PHP's own
@@ -194,6 +195,24 @@ class Surface
         return ' ignored='.var_export($marker->hides(), true)
             .' unless='.json_encode($marker->unless)
             .' when='.json_encode($marker->when);
+    }
+
+    /**
+     * Dependents read docblocks through reflection rather than this analysis,
+     * so a changed @return, @var or @property has to move the surface too.
+     */
+    protected static function docBlocksHash(?string $path): string
+    {
+        if ($path === null || ! is_file($path)) {
+            return '-';
+        }
+
+        $docBlocks = array_filter(
+            PhpToken::tokenize(file_get_contents($path)),
+            fn (PhpToken $token) => $token->is(T_DOC_COMMENT),
+        );
+
+        return hash('xxh128', implode("\n", array_map(fn (PhpToken $token) => $token->text, $docBlocks)));
     }
 
     protected static function fileHash(?string $path): string
