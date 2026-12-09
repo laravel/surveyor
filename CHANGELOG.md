@@ -2,6 +2,32 @@
 
 All notable changes to this project will be documented in this file.
 
+## v0.3.2 - 2026-12-09
+
+### What's Changed
+
+* Preserve resource payloads through Inertia and method calls by [@fouteox](https://github.com/fouteox) in https://github.com/laravel/surveyor/pull/90
+* Keep the keys of a method call spread or merged into an array by [@mjovanovski709](https://github.com/mjovanovski709) in https://github.com/laravel/surveyor/pull/93
+* Fix static analysis by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/110
+* Fix inertia prop mutations by [@bakerkretzmar](https://github.com/bakerkretzmar) in https://github.com/laravel/surveyor/pull/102
+* Fix ternary analysis mutating conditions by [@bakerkretzmar](https://github.com/bakerkretzmar) in https://github.com/laravel/surveyor/pull/100
+* Fix `match` expression return types by [@bakerkretzmar](https://github.com/bakerkretzmar) in https://github.com/laravel/surveyor/pull/101
+* Resolve accessors a model inherits from a trait or a parent class by [@mjovanovski709](https://github.com/mjovanovski709) in https://github.com/laravel/surveyor/pull/111
+* Fix/json serializable scalar 62 by [@malekkadri](https://github.com/malekkadri) in https://github.com/laravel/surveyor/pull/103
+* Resolve a static method a facade declares itself by [@mjovanovski709](https://github.com/mjovanovski709) in https://github.com/laravel/surveyor/pull/112
+* Resolve PHPDoc array-key as integer or string by [@fouteox](https://github.com/fouteox) in https://github.com/laravel/surveyor/pull/89
+* Resolve the remaining PHPDoc pseudo-types by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/113
+* Move a class's surface when only its docblocks change by [@timacdonald](https://github.com/timacdonald) in https://github.com/laravel/surveyor/pull/119
+
+### New Contributors
+
+* [@fouteox](https://github.com/fouteox) made their first contribution in https://github.com/laravel/surveyor/pull/90
+* [@mjovanovski709](https://github.com/mjovanovski709) made their first contribution in https://github.com/laravel/surveyor/pull/93
+* [@malekkadri](https://github.com/malekkadri) made their first contribution in https://github.com/laravel/surveyor/pull/103
+* [@timacdonald](https://github.com/timacdonald) made their first contribution in https://github.com/laravel/surveyor/pull/119
+
+**Full Changelog**: https://github.com/laravel/surveyor/compare/v0.3.1...v0.3.2
+
 ## v0.3.1 - 2026-11-03
 
 ### What's Changed
