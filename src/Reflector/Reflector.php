@@ -493,7 +493,7 @@ class Reflector
         };
 
         foreach ($types as $inner) {
-            if ($this->containsResourceType($inner)) {
+            if ($inner instanceof TypeContract && $this->containsResourceType($inner)) {
                 return true;
             }
         }
