@@ -15,6 +15,8 @@ use UnitEnum;
 
 trait ResolvesPropertyFetches
 {
+    use ResolvesCollectionCalls, ResolvesHigherOrderCalls;
+
     protected function resolvePropertyFetch(
         Node\Expr\PropertyFetch|Node\Expr\NullsafePropertyFetch|Node\Expr\StaticPropertyFetch $node,
     ) {
@@ -45,6 +47,14 @@ trait ResolvesPropertyFetches
     ): TypeContract {
         if (! $type instanceof ClassType) {
             return Type::mixed();
+        }
+
+        if ($result = $this->throughHigherOrderProxy($type, fn (TypeContract $item) => $this->propertyOf($item, $node))) {
+            return $result;
+        }
+
+        if ($node->name instanceof Node\Identifier && $proxy = $this->higherOrderProxy($type, $node->name->name)) {
+            return $proxy;
         }
 
         if ($node->name instanceof Node\Expr\Variable || $node->name instanceof Node\VarLikeIdentifier) {
