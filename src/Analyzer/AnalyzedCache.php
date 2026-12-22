@@ -15,7 +15,7 @@ class AnalyzedCache
      * class changes, so an upgrade reads its own entries and not ones left by
      * a version whose objects no longer unserialize cleanly.
      */
-    public const SCHEMA = 7;
+    public const SCHEMA = 8;
 
     protected static array $cached = [];
 
@@ -104,7 +104,7 @@ class AnalyzedCache
      * enough to read while deciding whether the entry still holds, which is
      * the point of keeping it out of the entry itself.
      *
-     * @var array<string, array{schema: int, mtime: int, surface: string, dependencies: list<array{path: string, mtime: int, surface: string|null}>}|false>
+     * @var array<string, array{schema: int, mtime: int, surface: string, dependencies: list<array{path: string, mtime: int, surface: string|null}>, table?: array{connection: string|null, name: string, hash: string|null}|null}|false>
      */
     protected static array $records = [];
 
@@ -114,6 +114,18 @@ class AnalyzedCache
      * @var array<string, bool>
      */
     protected static array $current = [];
+
+    /** @var array<string, true> */
+    protected static array $rewritten = [];
+
+    /**
+     * The table behind each model's file, and the hash of the columns its
+     * analysis saw. A null hash means it saw none, because the database was
+     * out of reach.
+     *
+     * @var array<string, array{connection: string|null, name: string, hash: string|null}>
+     */
+    protected static array $tables = [];
 
     protected static bool $fileTimesFrozen = false;
 
@@ -155,6 +167,14 @@ class AnalyzedCache
         static::$framePaths[] = $path;
         static::$frameTainted[] = false;
         static::$frameBailed[] = false;
+    }
+
+    /**
+     * @param  array{connection: string|null, name: string}  $table
+     */
+    public static function dependsOnTable(string $path, array $table, ?string $hash): void
+    {
+        static::$tables[$path] = [...$table, 'hash' => $hash];
     }
 
     /**
@@ -435,6 +455,10 @@ class AnalyzedCache
             return false;
         }
 
+        if (($table = $record['table'] ?? null) && ! static::tableStillHolds($table)) {
+            return false;
+        }
+
         foreach ($record['dependencies'] as $dependency) {
             if (! static::dependencyStillHolds($dependency)) {
                 return false;
@@ -442,6 +466,21 @@ class AnalyzedCache
         }
 
         return true;
+    }
+
+    /**
+     * @param  array{connection: string|null, name: string, hash: string|null}  $table
+     */
+    protected static function tableStillHolds(array $table): bool
+    {
+        if ($table['hash'] === null) {
+            return false;
+        }
+
+        // With the database out of reach, what it said last is the best there is.
+        $current = ModelTable::hash($table);
+
+        return $current === null || $current === $table['hash'];
     }
 
     public static function get(string $path): ?Scope
@@ -566,7 +605,9 @@ class AnalyzedCache
                 return true;
             }
 
-            if (static::isCurrent($dependency['path'])) {
+            // One analyzed again during this run is current too, and may show
+            // something else than it did when the entry was written.
+            if (static::isCurrent($dependency['path']) && ! isset(static::$rewritten[$dependency['path']])) {
                 return true;
             }
         }
@@ -642,6 +683,9 @@ class AnalyzedCache
         static::$surfaces = [];
         static::$records = [];
         static::$current = [];
+        static::$rewritten = [];
+        static::$tables = [];
+        ModelTable::flush();
     }
 
     public static function clear(): void
@@ -748,9 +792,11 @@ class AnalyzedCache
             'mtime' => $mtime,
             'surface' => static::$surfaces[$path],
             'dependencies' => $recorded,
+            'table' => static::$tables[$path] ?? null,
         ];
 
         static::$current[$path] = true;
+        static::$rewritten[$path] = true;
 
         file_put_contents(
             static::getRecordFilePath($path),
@@ -759,7 +805,7 @@ class AnalyzedCache
     }
 
     /**
-     * @return array{schema: int, mtime: int, surface: string, dependencies: list<array{path: string, mtime: int, surface: string|null}>}|null
+     * @return array{schema: int, mtime: int, surface: string, dependencies: list<array{path: string, mtime: int, surface: string|null}>, table?: array{connection: string|null, name: string, hash: string|null}|null}|null
      */
     protected static function readRecord(string $path): ?array
     {

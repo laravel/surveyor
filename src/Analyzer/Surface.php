@@ -120,6 +120,7 @@ class Surface
             'extends '.implode(',', $result->extends()),
             'implements '.implode(',', $result->implements()),
             'arrayable '.var_export($result->isArrayable(), true),
+            'unknown columns '.var_export($result->hasUnknownColumns(), true),
         ];
 
         $lines[] = 'class ignore'.static::ignoreState($result);
