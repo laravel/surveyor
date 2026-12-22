@@ -24,6 +24,24 @@ class ClassType extends AbstractType implements Contracts\Type
         return $this;
     }
 
+    protected ?ArrayType $contents = null;
+
+    /**
+     * A collection built from an array whose keys are known.
+     */
+    public function holding(ArrayType $contents): static
+    {
+        $copy = clone $this;
+        $copy->contents = $contents;
+
+        return $copy;
+    }
+
+    public function contents(): ?ArrayType
+    {
+        return $this->contents;
+    }
+
     protected bool $classString = false;
 
     /**
@@ -71,6 +89,10 @@ class ClassType extends AbstractType implements Contracts\Type
                 $this->genericTypes
             );
             $id .= '<'.implode(',', $genericIds).'>';
+        }
+
+        if ($this->contents !== null) {
+            $id .= $this->contents->id();
         }
 
         return $this->classString ? "class-string<{$id}>" : $id;

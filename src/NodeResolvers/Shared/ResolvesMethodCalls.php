@@ -5,6 +5,7 @@ namespace Laravel\Surveyor\NodeResolvers\Shared;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Request as RequestFacade;
+use Laravel\Surveyor\Analyzer\ModelAnalyzer;
 use Laravel\Surveyor\Concerns\LazilyLoadsDependencies;
 use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
@@ -18,7 +19,7 @@ use PhpParser\Node;
 
 trait ResolvesMethodCalls
 {
-    use AddsValidationRules, LazilyLoadsDependencies, ResolvesArraySubsets, ResolvesResourceConditionals;
+    use AddsValidationRules, LazilyLoadsDependencies, ResolvesArraySubsets, ResolvesCollectionCalls, ResolvesResourceConditionals;
 
     protected function resolveMethodCall(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall $node)
     {
@@ -84,6 +85,14 @@ trait ResolvesMethodCalls
                 fn ($key) => $this->reflector->propertyType($key, $var, $node) ?? Type::mixed(),
                 $keys,
             )));
+        }
+
+        if ($methodName->value === 'toArray' && is_subclass_of($var->resolved(), Model::class) && $shape = app(ModelAnalyzer::class)->serializedShape($var->resolved())) {
+            return $shape;
+        }
+
+        if ($result = $this->resolveCollectionCall($var, $methodName->value, $node)) {
+            return $result;
         }
 
         $returned = Type::union(

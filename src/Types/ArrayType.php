@@ -14,6 +14,8 @@ class ArrayType extends AbstractType implements Contracts\Type
 
     protected bool $undescribed = false;
 
+    protected bool $open = false;
+
     public function __construct(public readonly array $value)
     {
         //
@@ -47,6 +49,22 @@ class ArrayType extends AbstractType implements Contracts\Type
     public function isUndescribed(): bool
     {
         return $this->undescribed;
+    }
+
+    /**
+     * The same array, known to hold more than the keys listed.
+     */
+    public function withUnknownKeys(bool $open = true): static
+    {
+        $copy = clone $this;
+        $copy->open = $open;
+
+        return $copy;
+    }
+
+    public function hasUnknownKeys(): bool
+    {
+        return $this->open;
     }
 
     public function keys(): array

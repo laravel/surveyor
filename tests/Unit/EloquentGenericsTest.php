@@ -4,6 +4,7 @@ use Laravel\Surveyor\Analyzer\AnalyzedCache;
 use Laravel\Surveyor\Analyzer\Analyzer;
 use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\MixedType;
+use Laravel\Surveyor\Types\NumberType;
 
 uses()->group('integration');
 
@@ -68,9 +69,18 @@ namespace App;
 class UnboundTemplateFixture
 {
     public function mapped() { return collect([1, 2])->map(fn ($n) => $n * 2); }
-}
-'))->result()->getMethod('mapped')->returnType();
 
-    expect($type->value)->toBe('Illuminate\Support\Collection');
-    expect(array_values($type->genericTypes())[1])->toBeInstanceOf(MixedType::class);
+    public function unreadable() { return collect([1, 2])->map($this->callback); }
+}
+'))->result();
+
+    $mapped = $type->getMethod('mapped')->returnType();
+
+    expect($mapped->value)->toBe('Illuminate\Support\Collection');
+    expect(array_values($mapped->genericTypes())[1])->toBeInstanceOf(NumberType::class);
+
+    $unreadable = $type->getMethod('unreadable')->returnType();
+
+    expect($unreadable->value)->toBe('Illuminate\Support\Collection');
+    expect(array_values($unreadable->genericTypes())[1])->toBeInstanceOf(MixedType::class);
 });

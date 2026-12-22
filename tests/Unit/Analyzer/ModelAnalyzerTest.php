@@ -5,9 +5,12 @@ use App\Models\Note;
 use App\Models\Post;
 use App\Models\User;
 use App\Support\Dimensions;
+use Illuminate\Database\Eloquent\Casts\AsCollection;
+use Illuminate\Database\Eloquent\Casts\AsEnumCollection;
 use Illuminate\Database\Eloquent\ModelInspector;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
+use Laravel\Surveyor\Analysis\EntityType;
 use Laravel\Surveyor\Analyzer\AnalyzedCache;
 use Laravel\Surveyor\Analyzer\Analyzer;
 use Laravel\Surveyor\Analyzer\ModelAnalyzer;
@@ -557,3 +560,21 @@ describe('ModelAnalyzer attribute annotations', function () {
         expect($result->getProperty('meta')->type)->toBeInstanceOf(UnionType::class);
     });
 });
+
+it('types the casts Laravel names with arguments', function (string $cast, string $keyClass, string $valueId) {
+    $resolve = new ReflectionMethod(ModelAnalyzer::class, 'resolveCast');
+    $type = $resolve->invoke(app(ModelAnalyzer::class), $cast);
+
+    expect($type)->toBeInstanceOf(ArrayShapeType::class);
+    expect($type->keyType)->toBeInstanceOf($keyClass);
+    expect($type->valueType->id())->toBe($valueId);
+})->with([
+    'enum collection' => [AsEnumCollection::of(EntityType::class), IntType::class, EntityType::class],
+    'collection' => [AsCollection::class, UnionType::class, 'mixed'],
+]);
+
+it('types a decimal and an encrypted cast as the strings they are', function (string $cast) {
+    $resolve = new ReflectionMethod(ModelAnalyzer::class, 'resolveCast');
+
+    expect($resolve->invoke(app(ModelAnalyzer::class), $cast))->toBeInstanceOf(StringType::class);
+})->with(['decimal:2', 'encrypted']);

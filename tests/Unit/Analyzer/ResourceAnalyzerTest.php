@@ -28,7 +28,6 @@ use Laravel\Surveyor\Types\ArrayShapeType;
 use Laravel\Surveyor\Types\ArrayType;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
 use Laravel\Surveyor\Types\Entities\ResourceResponse;
-use Laravel\Surveyor\Types\MixedType;
 use Laravel\Surveyor\Types\StringType;
 use Laravel\Surveyor\Types\Type;
 
@@ -280,7 +279,8 @@ class ResourceController
         expect($response)->toBeInstanceOf(ResourceResponse::class)
             ->and($response->isCollection)->toBeFalse()
             ->and($response->data)->toBeInstanceOf(ArrayShapeType::class)
-            ->and($response->data->valueType)->toBeInstanceOf(MixedType::class);
+            ->and($response->data->valueType)->toBeInstanceOf(ResourceResponse::class)
+            ->and($response->data->valueType->data->keys())->toBe(['id', 'label']);
     });
 
     it('only adds collection wrapping to native collection payloads', function (string $resource, bool $needsWrapping) {
@@ -454,4 +454,11 @@ class ResourceController
             expect($data->value[$key])->toBeInstanceOf(StringType::class);
         }
     });
+});
+
+it('wraps a collection by its own key, not by that of the resource inside', function () {
+    $response = app(ResourceAnalyzer::class)->buildResourceResponse(CustomWrapResource::class, isCollection: true);
+    $sent = CustomWrapResource::collection([])->toResponse(Request::create('/'))->getData(true);
+
+    expect(array_keys($sent))->toBe([$response->wrap]);
 });

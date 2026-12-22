@@ -4,6 +4,12 @@ namespace Laravel\Surveyor\Analyzer;
 
 use Illuminate\Contracts\Database\Eloquent\CastsAttributes;
 use Illuminate\Contracts\Support\Arrayable;
+use Illuminate\Database\Eloquent\Casts\AsArrayObject;
+use Illuminate\Database\Eloquent\Casts\AsCollection;
+use Illuminate\Database\Eloquent\Casts\AsEncryptedArrayObject;
+use Illuminate\Database\Eloquent\Casts\AsEncryptedCollection;
+use Illuminate\Database\Eloquent\Casts\AsEnumArrayObject;
+use Illuminate\Database\Eloquent\Casts\AsEnumCollection;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelInspector;
@@ -59,7 +65,8 @@ class ModelAnalyzer
                 $type,
                 modelAttribute: true,
                 ignore: $this->inheritedMarker($model, $result, $attribute['name']),
-                serialized: ! $attribute['hidden'] && ($attribute['type'] !== null || $attribute['appended']),
+                hidden: $attribute['hidden'],
+                appended: $attribute['type'] !== null || $attribute['appended'],
             ));
             $scope->state()->properties()->addManually($attribute['name'], $type, 0, 0, 0, 0);
         }
@@ -136,8 +143,8 @@ class ModelAnalyzer
 
             if ($property->modelRelation) {
                 $shape[$model::$snakeAttributes ? Str::snake($property->name) : $property->name] ??= $property->type->optional();
-            } elseif ($property->modelAttribute && $property->serialized) {
-                $shape[$property->name] = $property->type;
+            } elseif ($property->modelAttribute && ! $property->hidden) {
+                $shape[$property->name] = $property->appended ? $property->type : $property->type->optional();
             }
         }
 
@@ -309,7 +316,8 @@ class ModelAnalyzer
             // Decoded without associative mode, so always an object.
             'object', 'encrypted:object' => Type::arrayShape(Type::mixed(), Type::mixed()),
             'timestamp', 'int', 'integer', 'float' => Type::int(),
-            'attribute', 'encrypted' => Type::mixed(),
+            'attribute' => Type::mixed(),
+            'encrypted' => Type::string(),
             'hashed', 'date', 'datetime', 'immutable_date', 'immutable_datetime',  'string' => Type::string(),
             'bool', 'boolean' => Type::bool(),
             default => null,
@@ -319,11 +327,44 @@ class ModelAnalyzer
             return $result;
         }
 
+        if (str_starts_with($cast, 'decimal:')) {
+            return Type::string();
+        }
+
+        if ($items = $this->resolveCollectionCast($cast)) {
+            return $items;
+        }
+
         if (class_exists($cast)) {
             return Type::from($this->resolveClassCast($cast));
         }
 
         return $this->resolveNonCast($cast);
+    }
+
+    /**
+     * Laravel's own casts that hold a set of items, which AsEnumCollection::of()
+     * and its like name after a colon.
+     */
+    protected function resolveCollectionCast(string $cast): ?TypeContract
+    {
+        [$class, $arguments] = [...explode(':', $cast, 2), ''];
+
+        if (in_array($class, [AsEnumCollection::class, AsEnumArrayObject::class], true)) {
+            return Type::arrayShape(Type::int(), enum_exists($arguments) ? new ClassType($arguments) : Type::mixed());
+        }
+
+        if (! in_array($class, [AsCollection::class, AsArrayObject::class, AsEncryptedCollection::class, AsEncryptedArrayObject::class], true)) {
+            return null;
+        }
+
+        // AsCollection::of() puts the item's class after the collection's.
+        $item = explode(',', $arguments)[1] ?? '';
+
+        return Type::arrayShape(
+            Type::union(Type::int(), Type::string()),
+            class_exists($item) ? new ClassType($item) : Type::mixed(),
+        );
     }
 
     protected function resolveClassCast(string $cast): TypeContract

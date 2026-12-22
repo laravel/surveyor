@@ -6,6 +6,7 @@ use Illuminate\Http\Resources\Json\JsonResource;
 use Laravel\Surveyor\NodeResolvers\AbstractResolver;
 use Laravel\Surveyor\NodeResolvers\Shared\ResolvesIgnoreMarkers;
 use Laravel\Surveyor\Result\VariableState;
+use Laravel\Surveyor\Support\Iterables;
 use Laravel\Surveyor\Types\ArrayType;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
 use Laravel\Surveyor\Types\IntType;
@@ -62,6 +63,7 @@ class Array_ extends AbstractResolver
     protected function resolveListArray(Node\Expr\Array_ $node)
     {
         $result = [];
+        $open = false;
         $ignored = $this->ignoredArrayItems($node);
 
         foreach ($node->items as $index => $item) {
@@ -78,13 +80,19 @@ class Array_ extends AbstractResolver
                     }
                 }
 
+                if ($parts = $this->unlistedParts($spreadValue)) {
+                    $result[] = $parts[1];
+                    $open = true;
+                }
+
                 continue;
             }
 
             $result[] = $this->resolveItemValue($item);
         }
 
-        return Type::array($result);
+        // Items of unknown number and order leave only what each of them may be.
+        return $open ? Type::arrayShape(Type::int(), Type::either(...array_map(Iterables::widen(...), $result))) : Type::array($result);
     }
 
     protected function resolveKeyedArray(Node\Expr\Array_ $node)
@@ -92,6 +100,7 @@ class Array_ extends AbstractResolver
         $result = [];
         $ignored = $this->ignoredArrayItems($node);
         $computedKeys = [];
+        $open = false;
 
         foreach ($node->items as $index => $item) {
             if ($item === null || isset($ignored[$index])) {
@@ -106,6 +115,8 @@ class Array_ extends AbstractResolver
                         $result[$key] = $value;
                     }
                 }
+
+                $open = $open || $this->unlistedParts($spreadValue) !== null;
 
                 continue;
             }
@@ -130,7 +141,9 @@ class Array_ extends AbstractResolver
         }
 
         if ($computedKeys === []) {
-            return Type::array($result);
+            $array = Type::array($result);
+
+            return $open && $array instanceof ArrayType ? $array->withUnknownKeys() : $array;
         }
 
         // One key nobody can name means any key may hold any of the values.
@@ -144,8 +157,25 @@ class Array_ extends AbstractResolver
                 array_filter(array_keys($result), is_int(...)) === [] && collect($keyTypes)->every($isString) => Type::string(),
                 default => Type::union(Type::int(), Type::string()),
             },
-            Type::either(...array_values($result), ...array_column($computedKeys, 1)),
+            Type::either(...array_values($result), ...array_column($computedKeys, 1), ...($open ? [Type::mixed()] : [])),
         );
+    }
+
+    /**
+     * What a spread adds beyond the keys it is known to have, or null when it
+     * adds nothing else.
+     *
+     * @return array{0: TypeContract, 1: TypeContract}|null
+     */
+    protected function unlistedParts(?TypeContract $spread): ?array
+    {
+        if ($spread instanceof ArrayType) {
+            return $spread->hasUnknownKeys() || ($spread->value === [] && ! $spread->isKnownEmpty())
+                ? [Iterables::anyKey(), Type::mixed()]
+                : null;
+        }
+
+        return Iterables::parts($spread) ?? [Iterables::anyKey(), Type::mixed()];
     }
 
     /**
