@@ -104,6 +104,40 @@ it('moves the surface when a return type changes', function () {
     unlink($fixture);
 });
 
+it('moves the surface when only a docblock return type changes', function () {
+    // The body cannot infer the shape, so dependents read it off the docblock.
+    $subject = '
+namespace App\Surface;
+
+class Props
+{
+    /** @return array{name: string} */
+    public function props(): array
+    {
+        return $this->compute();
+    }
+
+    protected function compute(): array
+    {
+        return [];
+    }
+}';
+
+    $fixture = createPhpFixture($subject);
+
+    $before = surfaceHashOf($fixture);
+
+    rewriteFixture($fixture, str_replace(
+        '@return array{name: string}',
+        '@return array{name: string, allows_deletions: bool}',
+        $subject,
+    ));
+
+    expect(surfaceHashOf($fixture))->not->toBe($before);
+
+    unlink($fixture);
+});
+
 it('moves the surface when an import changes what a name means', function () {
     $body = '
 namespace App\\Surface;
