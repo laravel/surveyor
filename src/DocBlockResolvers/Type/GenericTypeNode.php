@@ -3,6 +3,7 @@
 namespace Laravel\Surveyor\DocBlockResolvers\Type;
 
 use Laravel\Surveyor\DocBlockResolvers\AbstractResolver;
+use Laravel\Surveyor\Support\Iterables;
 use Laravel\Surveyor\Types\ArrayShapeType;
 use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\MultiType;
@@ -24,13 +25,14 @@ class GenericTypeNode extends AbstractResolver
             case 'array':
             case 'non-empty-array':
             case 'non-empty-list':
-                $baseType = array_shift($genericTypes);
-
-                if ($baseType === null) {
-                    $baseType = Type::mixed();
+                // array<User> leaves the key open; a non-empty-list has none to name.
+                if (count($genericTypes) === 1) {
+                    array_unshift($genericTypes, $node->type->name === 'non-empty-list' ? Type::int() : Iterables::anyKey());
                 }
 
-                return Type::arrayShape($baseType, Type::union(...$genericTypes));
+                $keyType = array_shift($genericTypes) ?? Type::mixed();
+
+                return Type::arrayShape($keyType, Type::union(...$genericTypes));
             case 'list':
                 return Type::arrayShape(Type::int(), Type::union(...$genericTypes));
             case 'class-string':

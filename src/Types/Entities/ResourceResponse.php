@@ -2,6 +2,7 @@
 
 namespace Laravel\Surveyor\Types\Entities;
 
+use Laravel\Surveyor\Types\ArrayType;
 use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
 use Laravel\Surveyor\Types\Type;
@@ -23,6 +24,21 @@ class ResourceResponse extends ClassType
         parent::__construct($responseClass ?? $resourceClass);
     }
 
+    public function withAdditional(ArrayType $additional): self
+    {
+        $copy = new self(
+            $this->resourceClass,
+            $this->data,
+            $this->isCollection,
+            $this->wrap,
+            $this->additional instanceof ArrayType ? $this->additional->mergedWith($additional) : $additional,
+            $this->value,
+            $this->preserveKeys,
+        );
+
+        return $copy->nullable($this->isNullable())->optional($this->isOptional());
+    }
+
     /**
      * The resolved data before response wrapping and additional fields.
      */
@@ -35,7 +51,7 @@ class ResourceResponse extends ClassType
 
     public function id(): string
     {
-        $id = $this->resourceClass.'::'.$this->data->id();
+        $id = $this->resourceClass.'::'.$this->data->id().($this->additional === null ? '' : '+'.$this->additional->id());
 
         return $this->isCollection ? $id.'[]' : $id;
     }

@@ -3,11 +3,13 @@
 namespace Laravel\Surveyor\NodeResolvers\Expr;
 
 use Illuminate\Database\Eloquent\Casts\Attribute;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Laravel\Surveyor\Analyzer\ResourceAnalyzer;
 use Laravel\Surveyor\NodeResolvers\AbstractResolver;
 use Laravel\Surveyor\NodeResolvers\Shared\ResolvesClosureReturnTypes;
 use Laravel\Surveyor\NodeResolvers\Shared\ResolvesEloquentAttributes;
+use Laravel\Surveyor\NodeResolvers\Shared\ResolvesJsonResponses;
 use Laravel\Surveyor\NodeResolvers\Shared\ResolvesWrappedResources;
 use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Type;
@@ -16,7 +18,7 @@ use Throwable;
 
 class New_ extends AbstractResolver
 {
-    use ResolvesClosureReturnTypes, ResolvesEloquentAttributes, ResolvesWrappedResources;
+    use ResolvesClosureReturnTypes, ResolvesEloquentAttributes, ResolvesJsonResponses, ResolvesWrappedResources;
 
     public function resolve(Node\Expr\New_ $node)
     {
@@ -31,6 +33,10 @@ class New_ extends AbstractResolver
 
         if ($classType->resolved() === Attribute::class) {
             return $this->attributeTypeFrom($node->args);
+        }
+
+        if ($classType->resolved() === JsonResponse::class) {
+            return $this->jsonResponseFrom($node->getArgs());
         }
 
         $classType->setConstructorArguments(array_map(

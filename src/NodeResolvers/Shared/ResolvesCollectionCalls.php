@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
 use Laravel\Surveyor\Support\Iterables;
+use Laravel\Surveyor\Support\Paginators;
 use Laravel\Surveyor\Types\ArrayType;
 use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
@@ -75,6 +76,23 @@ trait ResolvesCollectionCalls
             'firstOrFail', 'sole' => $value,
             'count' => Type::int(),
             'tap', 'each', 'load', 'loadMissing', 'loadCount', 'loadMorph' => $collection,
+            default => null,
+        };
+    }
+
+    protected function resolvePaginatorCall(ClassType $paginator, string $method, Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall $node): ?TypeContract
+    {
+        $args = $node->isFirstClassCallable() ? [] : $node->getArgs();
+        $item = Paginators::item($paginator);
+
+        return match ($method) {
+            'through' => $args === [] ? null : (new ClassType($paginator->value))->setGenericTypes([
+                Type::int(),
+                $this->resolveClosureReturnType($args[0]->value, [$item, Type::int()]) ?? Type::mixed(),
+            ]),
+            'items' => Type::arrayShape(Type::int(), $item),
+            // These change where the links point, not what is in the page.
+            'withQueryString', 'appends', 'withPath', 'setPath', 'fragment', 'onEachSide' => $paginator,
             default => null,
         };
     }

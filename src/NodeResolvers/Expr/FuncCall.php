@@ -2,18 +2,26 @@
 
 namespace Laravel\Surveyor\NodeResolvers\Expr;
 
+use Illuminate\Contracts\Routing\ResponseFactory;
+use Illuminate\Contracts\Support\Arrayable;
+use Illuminate\Http\Response;
 use Illuminate\Support\Collection;
 use Laravel\Surveyor\Analysis\Condition;
 use Laravel\Surveyor\NodeResolvers\AbstractResolver;
+use Laravel\Surveyor\NodeResolvers\Shared\ResolvesClosureReturnTypes;
+use Laravel\Surveyor\NodeResolvers\Shared\ResolvesJsonResponses;
 use Laravel\Surveyor\Support\Iterables;
 use Laravel\Surveyor\Types;
 use Laravel\Surveyor\Types\Entities\InertiaRender;
+use Laravel\Surveyor\Types\Entities\JsonResponse;
 use Laravel\Surveyor\Types\Entities\View;
 use Laravel\Surveyor\Types\Type;
 use PhpParser\Node;
 
 class FuncCall extends AbstractResolver
 {
+    use ResolvesClosureReturnTypes, ResolvesJsonResponses;
+
     public function resolve(Node\Expr\FuncCall $node)
     {
         $returnTypes = [];
@@ -38,12 +46,12 @@ class FuncCall extends AbstractResolver
 
         $name = $node->name->toString();
 
-        if ($name === 'collect' && $collected = $this->handleEntities($name, $node)) {
+        if (in_array($name, ['collect', 'response'], true) && $collected = $this->handleEntities($name, $node)) {
             return $collected[0];
         }
 
         $returnTypes = array_merge(
-            $this->reflector->functionReturnType($name, $node),
+            $this->readingArguments($node, fn () => $this->reflector->functionReturnType($name, $node)),
             $this->handleEntities($name, $node),
         );
 
@@ -56,6 +64,7 @@ class FuncCall extends AbstractResolver
             'view' => $this->handleViewEntity($node),
             'inertia' => $this->handleInertiaEntity($node),
             'collect' => $this->handleCollect($node),
+            'response' => $this->handleResponse($node),
             default => [],
         };
     }
@@ -76,6 +85,31 @@ class FuncCall extends AbstractResolver
         $collection = (new Types\ClassType(Collection::class))->setGenericTypes($parts);
 
         return [$items instanceof Types\ArrayType && ! $items->isList() ? $collection->holding($items) : $collection];
+    }
+
+    /**
+     * response() sends an array, or anything that turns into one, as JSON.
+     */
+    protected function handleResponse(Node\Expr\FuncCall $node): array
+    {
+        if ($node->isFirstClassCallable()) {
+            return [];
+        }
+
+        if ($node->getArgs() === []) {
+            return [new Types\ClassType(ResponseFactory::class)];
+        }
+
+        $content = $this->namedArgument($node->getArgs(), 'content', 0);
+        $type = $content === null ? null : $this->from($content);
+
+        $isJson = $type instanceof Types\ArrayType
+            || $type instanceof Types\ArrayShapeType
+            || ($type instanceof Types\ClassType && ! $type->isClassString() && is_a($type->resolved(), Arrayable::class, true));
+
+        return $isJson
+            ? [new JsonResponse($type, $this->statusFrom($this->namedArgument($node->getArgs(), 'status', 1)), class: Response::class)]
+            : [new Types\ClassType(Response::class)];
     }
 
     protected function handleViewEntity(Node\Expr\FuncCall $node): array
