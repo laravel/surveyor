@@ -6,6 +6,7 @@ use Illuminate\Http\Resources\Json\JsonResource;
 use Laravel\Surveyor\Support\Iterables;
 use Laravel\Surveyor\Types\ArrayShapeType;
 use Laravel\Surveyor\Types\ArrayType;
+use Laravel\Surveyor\Types\CallableType;
 use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
 use Laravel\Surveyor\Types\MixedType;
@@ -28,6 +29,12 @@ trait ResolvesClosureReturnTypes
     {
         if ($expr instanceof Node\Expr\CallLike && $expr->isFirstClassCallable()) {
             return $this->resolveNamedCallable($expr);
+        }
+
+        if ($expr instanceof Node\Expr\Variable) {
+            $callback = $this->from($expr);
+
+            return $callback instanceof CallableType ? $callback->returnType : null;
         }
 
         if (! $expr instanceof Node\Expr\ArrowFunction && ! $expr instanceof Node\Expr\Closure) {

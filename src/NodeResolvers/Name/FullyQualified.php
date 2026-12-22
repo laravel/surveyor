@@ -23,8 +23,10 @@ class FullyQualified extends AbstractResolver
     {
         $className = Util::resolveValidClass($node->toString(), $this->scope);
 
-        if (! Util::isClassOrInterface($className) && $node->toString() !== $node->getAttribute('originalName')) {
-            $className = $this->scope->resolveBuggyUse($node->getAttribute('originalName'));
+        $original = $node->getAttribute('originalName');
+
+        if ($original !== null && ! Util::isClassOrInterface($className) && $node->toString() !== $original) {
+            $className = $this->scope->resolveBuggyUse($original);
         }
 
         return Type::from($className);

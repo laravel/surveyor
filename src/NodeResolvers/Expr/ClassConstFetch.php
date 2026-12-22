@@ -4,6 +4,7 @@ namespace Laravel\Surveyor\NodeResolvers\Expr;
 
 use Laravel\Surveyor\NodeResolvers\AbstractResolver;
 use Laravel\Surveyor\Types\ClassType;
+use Laravel\Surveyor\Types\MixedType;
 use Laravel\Surveyor\Types\Type;
 use PhpParser\Node;
 
@@ -21,8 +22,13 @@ class ClassConstFetch extends AbstractResolver
 
         if ($node->class instanceof Node\Name) {
             if (in_array($node->class->name, ['self', 'static'])) {
+                $constant = $this->scope->getConstant($node->name->name);
+                $class = $this->scope->entityName();
 
-                return $this->scope->getConstant($node->name->name);
+                // Enum cases and inherited constants aren't among the ones seen so far.
+                return $constant instanceof MixedType && $class !== null
+                    ? $this->reflector->constantType($node->name->name, $class, $node) ?? $constant
+                    : $constant;
             }
 
             if ($node->class->name === 'parent') {
@@ -38,15 +44,18 @@ class ClassConstFetch extends AbstractResolver
             }
         }
 
-        $className = $node->class->name;
-
-        if ($node->class instanceof Node\Expr\Variable) {
-            $className = $this->from($node->class)->value;
+        if ($node->class instanceof Node\Expr) {
+            $class = $this->from($node->class);
+            $className = $class instanceof ClassType ? $class->value : null;
+        } else {
+            $className = $node->class->name;
         }
 
-        $fqn = $this->scope->getUse($className);
+        if ($className === null || ! $node->name instanceof Node\Identifier) {
+            return Type::mixed();
+        }
 
-        return $this->reflector->constantType($node->name->name, $fqn, $node);
+        return $this->reflector->constantType($node->name->name, $this->scope->getUse($className), $node);
     }
 
     public function resolveForCondition(Node\Expr\ClassConstFetch $node)

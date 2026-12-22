@@ -6,11 +6,12 @@ use Laravel\Surveyor\Analysis\Condition;
 use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\MultiType;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
-use Laravel\Surveyor\Types\MixedType;
+use Laravel\Surveyor\Types\NullType;
 use Laravel\Surveyor\Types\StringType;
 use Laravel\Surveyor\Types\Type;
 use Laravel\Surveyor\Types\UnionType;
 use PhpParser\Node;
+use UnitEnum;
 
 trait ResolvesPropertyFetches
 {
@@ -19,26 +20,36 @@ trait ResolvesPropertyFetches
     ) {
         $type = $node instanceof Node\Expr\StaticPropertyFetch ? $this->from($node->class) : $this->from($node->var);
 
+        // SomeEnum::Case->value is known to the letter, while the case alone only has its enum's type.
+        if ($node instanceof Node\Expr\PropertyFetch && $case = $this->enumCase($node)) {
+            return $case;
+        }
+
         if ($type instanceof Condition) {
             $type = $type->type;
         }
 
         if ($type instanceof UnionType) {
-            foreach ($type->types as $type) {
-                if ($type instanceof ClassType) {
-                    if ($result = $this->reflector->propertyType($node->name, $type, $node)) {
-                        return $result;
-                    }
-                }
-            }
+            // Reading a property of null fails, so only the other members say what it can be.
+            $members = array_filter($type->types, fn ($member) => ! $member instanceof NullType);
+
+            return Type::either(...array_map(fn ($member) => $this->propertyOf($member, $node), $members));
         }
 
+        return $this->propertyOf($type, $node);
+    }
+
+    protected function propertyOf(
+        ?TypeContract $type,
+        Node\Expr\PropertyFetch|Node\Expr\NullsafePropertyFetch|Node\Expr\StaticPropertyFetch $node,
+    ): TypeContract {
         if (! $type instanceof ClassType) {
             return Type::mixed();
         }
 
         if ($node->name instanceof Node\Expr\Variable || $node->name instanceof Node\VarLikeIdentifier) {
             $result = $this->from($node->name);
+            $result = $result instanceof Condition ? $result->type : $result;
 
             if ($result === null || ! Type::is($result, StringType::class) || $result->value === null) {
                 return Type::mixed();
@@ -57,14 +68,25 @@ trait ResolvesPropertyFetches
                 ));
             }
 
-            if ($nameType instanceof MixedType) {
-                return $nameType;
-            }
-
-            return $this->reflector->propertyType($nameType->value, $type, $node) ?? Type::mixed();
+            return $nameType === null ? Type::mixed() : $this->propertyTypeForName($nameType, $type, $node);
         }
 
         return $this->reflector->propertyType($node->name, $type, $node) ?? Type::mixed();
+    }
+
+    protected function enumCase(Node\Expr\PropertyFetch $node): ?TypeContract
+    {
+        if (! $node->var instanceof Node\Expr\ClassConstFetch || ! $node->var->name instanceof Node\Identifier
+            || ! $node->name instanceof Node\Identifier || ! in_array($node->name->name, ['name', 'value'], true)) {
+            return null;
+        }
+
+        $enum = $this->from($node->var);
+        $constant = $enum instanceof ClassType && is_subclass_of($enum->value, UnitEnum::class)
+            ? $enum->value.'::'.$node->var->name->name
+            : null;
+
+        return $constant !== null && defined($constant) ? Type::from(constant($constant)->{$node->name->name}) : null;
     }
 
     protected function propertyTypeForName(TypeContract $name, ClassType|string $class, Node $node): TypeContract

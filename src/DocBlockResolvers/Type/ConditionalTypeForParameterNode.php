@@ -3,6 +3,7 @@
 namespace Laravel\Surveyor\DocBlockResolvers\Type;
 
 use Illuminate\Support\Arr;
+use Laravel\Surveyor\Analysis\Condition;
 use Laravel\Surveyor\Concerns\LazilyLoadsDependencies;
 use Laravel\Surveyor\DocBlockResolvers\AbstractResolver;
 use Laravel\Surveyor\Support\Util;
@@ -19,7 +20,8 @@ class ConditionalTypeForParameterNode extends AbstractResolver
 
         $argType = $arg ? $this->getNodeResolver()->from($arg->value, $this->scope) : Type::null();
 
-        $targetType = $this->from($node->targetType);
+        $argType = $argType instanceof Condition ? $argType->type : $argType ?? Type::mixed();
+        $targetType = $this->from($node->targetType) ?? Type::mixed();
 
         if ($targetType === 'class-string' && Util::isClassOrInterface($argType)) {
             return $node->negated ? $this->from($node->else) : $this->from($node->if);
@@ -34,7 +36,7 @@ class ConditionalTypeForParameterNode extends AbstractResolver
 
     protected function getArgForConditional(Ast\Type\ConditionalTypeForParameterNode $node): mixed
     {
-        if (! $this->referenceNode) {
+        if (! $this->referenceNode || $this->referenceNode->isFirstClassCallable()) {
             return null;
         }
 

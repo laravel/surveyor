@@ -170,7 +170,11 @@ class Type
         }
 
         if (is_array($value)) {
-            return self::array($value);
+            return $value === [] ? (new ArrayType([]))->asKnownEmpty() : self::array(array_map(self::from(...), $value));
+        }
+
+        if (is_object($value)) {
+            return new ClassType($value::class);
         }
 
         if (is_string($value)) {
@@ -332,11 +336,14 @@ class Type
 
         $declaration = self::union(...$declared);
         $isVague = $declaration instanceof ArrayType && $declaration->value === []
+            || $declaration instanceof ArrayShapeType && $declaration->valueType instanceof MixedType
             || $declaration instanceof MixedType
             || $declaration instanceof ObjectType;
 
-        if ($returned instanceof UnionType && $returned->isOpen() && $isVague) {
-            return $returned;
+        if ($returned instanceof UnionType && $returned->isOpen()) {
+            return $isVague
+                ? $returned
+                : self::either(...array_filter($returned->types, fn ($type) => ! $type instanceof MixedType), ...$declared);
         }
 
         // Of two types with the same name, union() keeps the first, and only the body's carries generics.

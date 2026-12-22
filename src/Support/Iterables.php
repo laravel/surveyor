@@ -37,6 +37,20 @@ class Iterables
             };
         }
 
+        if ($type instanceof UnionType) {
+            if (array_filter($type->types, fn ($member) => $member instanceof MixedType) !== []) {
+                return null;
+            }
+
+            // An empty array has no keys or values to add to what the others hold.
+            $filled = array_filter($type->types, fn ($member) => ! $member instanceof ArrayType || ! $member->isKnownEmpty()) ?: $type->types;
+            $parts = array_map(self::parts(...), array_values($filled));
+
+            return in_array(null, $parts, true) || $parts === []
+                ? null
+                : [self::joinedKeys(array_column($parts, 0)), Type::either(...array_column($parts, 1))];
+        }
+
         if (! self::isCollection($type)) {
             return null;
         }
@@ -48,6 +62,16 @@ class Iterables
             1 => [Type::int(), $generics[0]],
             default => [$generics[0] instanceof MixedType ? self::anyKey() : $generics[0], $generics[1]],
         };
+    }
+
+    /**
+     * @param  non-empty-list<TypeContract>  $keys
+     */
+    protected static function joinedKeys(array $keys): TypeContract
+    {
+        $ids = array_unique(array_map(fn ($key) => $key->id(), $keys));
+
+        return count($ids) === 1 ? $keys[0] : self::anyKey();
     }
 
     /**

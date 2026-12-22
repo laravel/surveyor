@@ -4,10 +4,6 @@ namespace Laravel\Surveyor\NodeResolvers\Shared;
 
 use Laravel\Surveyor\Analysis\Condition;
 use Laravel\Surveyor\Result\VariableState;
-use Laravel\Surveyor\Types\ArrayShapeType;
-use Laravel\Surveyor\Types\ArrayType;
-use Laravel\Surveyor\Types\IntType;
-use Laravel\Surveyor\Types\StringType;
 use Laravel\Surveyor\Types\Type;
 use PhpParser\Node;
 
@@ -48,40 +44,11 @@ trait ResolvesAssigns
         }
 
         if ($node->var instanceof Node\Expr\List_) {
-            $result = [];
             $expr = $this->from($node->expr);
 
-            $values = match (true) {
-                $expr instanceof ArrayType => $expr->value,
-                $expr instanceof ArrayShapeType => array_fill(0, count($node->var->items), $expr->valueType),
-                default => [],
-            };
+            $this->destructure($node->var, $expr, $node);
 
-            foreach ($node->var->items as $index => $item) {
-                if ($item === null) {
-                    continue;
-                }
-
-                if ($item->value instanceof Node\Expr\ArrayDimFetch) {
-                    $dim = $item->value->dim === null ? Type::int() : $this->from($item->value->dim);
-                    $validDim = Type::is($dim, StringType::class, IntType::class) && $dim->value !== null;
-
-                    if ($validDim) {
-                        [$varToLookFor, $keys] = $this->resolveArrayVarAndKeys($item->value);
-
-                        $result[] = $this->scope->state()->updateArrayKey(
-                            $varToLookFor,
-                            $keys,
-                            $values[$index] ?? Type::mixed(),
-                            $node,
-                        );
-                    }
-                } else {
-                    $result[] = $this->scope->state()->add($item->value, $values[$index] ?? Type::mixed());
-                }
-            }
-
-            return $result;
+            return $expr;
         }
 
         $result = $this->from($node->expr);
@@ -99,23 +66,9 @@ trait ResolvesAssigns
 
     protected function resolveForDimFetch(Node\Expr\Assign|Node\Expr\AssignRef $node)
     {
-        /** @var Node\Expr\ArrayDimFetch $dimFetch */
-        $dimFetch = $node->var;
-
-        $dim = $dimFetch->dim === null ? Type::int() : $this->from($dimFetch->dim);
-        $validDim = Type::is($dim, StringType::class, IntType::class) && $dim->value !== null;
         $result = $this->from($node->expr);
 
-        if ($validDim) {
-            [$varToLookFor, $keys] = $this->resolveArrayVarAndKeys($dimFetch);
-
-            $this->scope->state()->updateArrayKey(
-                $varToLookFor,
-                $keys,
-                $result,
-                $node,
-            );
-        }
+        $this->writeArrayKey($node->var, $result ?? Type::mixed(), $node);
 
         return $result;
     }

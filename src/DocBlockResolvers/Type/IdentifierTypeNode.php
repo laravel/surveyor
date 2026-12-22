@@ -4,6 +4,7 @@ namespace Laravel\Surveyor\DocBlockResolvers\Type;
 
 use Laravel\Surveyor\DocBlockResolvers\AbstractResolver;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
+use Laravel\Surveyor\Types\StringType;
 use Laravel\Surveyor\Types\Type;
 use PHPStan\PhpDocParser\Ast;
 
@@ -15,11 +16,21 @@ class IdentifierTypeNode extends AbstractResolver
 
         foreach ($this->scope->getTemplateTags() as $templateTag) {
             if ($templateTag->name === $name) {
-                return $templateTag->bound;
+                return $templateTag->bound ?? Type::mixed();
             }
         }
 
-        return $this->pseudoType($name) ?? Type::from($this->scope->getUse($name));
+        if ($known = $this->pseudoType($name)) {
+            return $known;
+        }
+
+        $resolved = $this->scope->getUse($name);
+        $type = Type::from($resolved);
+
+        // Type::from() reads a name it doesn't know as a string literal.
+        return $type instanceof StringType && $type->value === $resolved
+            ? $this->reflector->typeAlias($name, $this->scope) ?? Type::mixed()
+            : $type;
     }
 
     /**

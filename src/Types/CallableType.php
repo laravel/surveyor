@@ -24,6 +24,6 @@ class CallableType extends AbstractType
 
     public function id(): string
     {
-        return json_encode($this->parameters);
+        return json_encode($this->parameters).':'.$this->returnType->toString();
     }
 }

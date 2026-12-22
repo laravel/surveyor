@@ -22,6 +22,7 @@ use Laravel\Surveyor\NodeResolvers\Shared\ResolvesJsonResponses;
 use Laravel\Surveyor\NodeResolvers\Shared\ResolvesWrappedResources;
 use Laravel\Surveyor\Support\Util;
 use Laravel\Surveyor\Types\ArrayType;
+use Laravel\Surveyor\Types\CallableType;
 use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\MultiType;
 use Laravel\Surveyor\Types\Entities\InertiaProp;
@@ -92,6 +93,12 @@ class StaticCall extends AbstractResolver
             $class = $class->type;
         }
 
+        $method = $method instanceof StringType ? $method->value : $method;
+
+        if (! $class instanceof ClassType || ! is_string($method)) {
+            return Type::mixed();
+        }
+
         if (is_string($method) && $this->isAttributeFactory($class, $method)) {
             return $this->attributeTypeFrom($node->args);
         }
@@ -156,7 +163,7 @@ class StaticCall extends AbstractResolver
         $macroResolution = $this->from($node->args[1]->value);
 
         if (Type::is($macroName, StringType::class) && $macroName->value !== null) {
-            $this->scope->addMacro($class->value, $macroName->value, $macroResolution);
+            $this->scope->addMacro($class->value, $macroName->value, $macroResolution instanceof CallableType ? $macroResolution->returnType : $macroResolution);
         }
     }
 
@@ -298,6 +305,10 @@ class StaticCall extends AbstractResolver
             }
 
             if ($type instanceof StringType) {
+                if ($type->value === null) {
+                    continue;
+                }
+
                 if (Util::isClassOrInterface($type->value)) {
                     return new ClassType($type->value);
                 }

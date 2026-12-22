@@ -24,7 +24,7 @@ class New_ extends AbstractResolver
     {
         $type = $this->from($node->class);
 
-        if (! property_exists($type, 'value') || $type->value === null) {
+        if ($type === null || ! property_exists($type, 'value') || $type->value === null) {
             // We couldn't figure it out
             return Type::mixed();
         }
