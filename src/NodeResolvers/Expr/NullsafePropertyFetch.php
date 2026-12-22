@@ -12,6 +12,6 @@ class NullsafePropertyFetch extends AbstractResolver
 
     public function resolve(Node\Expr\NullsafePropertyFetch $node)
     {
-        return $this->resolvePropertyFetch($node);
+        return $this->resolvePropertyFetch($node)->nullable();
     }
 }

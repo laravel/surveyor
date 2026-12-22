@@ -13,7 +13,7 @@ class MethodResult
     /** @var array<string, TypeContract> */
     protected array $parameters = [];
 
-    /** @var array<array{type: TypeContract, lineNumber: int}> */
+    /** @var array<array{type: TypeContract, lineNumber: int, declared: bool}> */
     protected array $returnTypes = [];
 
     /** @var array<string, array<string, array>> */
@@ -44,7 +44,7 @@ class MethodResult
 
     public function returnType(): TypeContract
     {
-        return Type::union(...array_column($this->returnTypes, 'type'));
+        return Type::returned($this->returnTypes);
     }
 
     public function flagAsModelRelation(): void
@@ -62,16 +62,17 @@ class MethodResult
         $this->validationRules[$key] = $rules;
     }
 
-    public function addReturnType(TypeContract $type, int $lineNumber): void
+    public function addReturnType(TypeContract $type, int $lineNumber, bool $declared = false): void
     {
         $this->returnTypes[] = [
             'type' => $type,
             'lineNumber' => $lineNumber,
+            'declared' => $declared,
         ];
     }
 
     /**
-     * @return array<array{type: TypeContract, lineNumber: int}>
+     * @return array<array{type: TypeContract, lineNumber: int, declared: bool}>
      */
     public function returnTypes(): array
     {

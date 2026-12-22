@@ -24,7 +24,9 @@ trait ResolvesResourceConditionals
         'whenAggregated',
         'whenPivotLoaded',
         'whenPivotLoadedAs',
+        'merge',
         'mergeWhen',
+        'mergeUnless',
     ];
 
     protected function isJsonResource(ClassType $var): bool
@@ -42,6 +44,10 @@ trait ResolvesResourceConditionals
     {
         $args = $node->getArgs();
 
+        if ($method === 'merge') {
+            return isset($args[0]) ? $this->from($args[0]->value) ?? Type::mixed() : Type::mixed();
+        }
+
         $type = match ($method) {
             'when' => $this->resolveWhen($args),
             'whenHas' => $this->resolveWhenHas($args),
@@ -50,7 +56,7 @@ trait ResolvesResourceConditionals
             'whenCounted' => Type::int(),
             'whenAggregated' => Type::mixed(),
             'whenPivotLoaded', 'whenPivotLoadedAs' => $this->resolveWhenPivotLoaded($args),
-            'mergeWhen' => $this->resolveMergeWhen($args),
+            'mergeWhen', 'mergeUnless' => $this->resolveMergeWhen($args),
             default => Type::mixed(),
         };
 
@@ -119,27 +125,19 @@ trait ResolvesResourceConditionals
             return Type::mixed();
         }
 
-        // If there's a second argument, it's the value to use (closure or value)
-        if (isset($args[1])) {
-            if ($closureType = $this->resolveClosureReturnType($args[1]->value)) {
-                return $closureType;
-            }
-
-            return $this->from($args[1]->value) ?? Type::mixed();
-        }
-
-        // Otherwise, look up the relation type from model properties
         $relationName = $this->from($args[0]->value);
+        $relation = $relationName instanceof StringType && $relationName->value !== null
+            ? $this->scope->state()->properties()->get($relationName->value)
+            : null;
 
-        if ($relationName instanceof StringType && $relationName->value !== null) {
-            $property = $this->scope->state()->properties()->get($relationName->value);
-
-            if ($property) {
-                return $property;
-            }
+        if (! isset($args[1])) {
+            return $relation ?? Type::mixed();
         }
 
-        return Type::mixed();
+        $value = $this->resolveClosureReturnType($args[1]->value) ?? $this->from($args[1]->value) ?? Type::mixed();
+
+        // Laravel hands back null for a relation that loaded as null, without asking for the value.
+        return $relation === null || $relation->isNullable() ? Type::either($value, Type::null()) : $value;
     }
 
     /**
@@ -169,11 +167,7 @@ trait ResolvesResourceConditionals
 
         $valueExpr = $args[1]->value;
 
-        if ($closureType = $this->resolveClosureReturnType($valueExpr)) {
-            return $closureType;
-        }
-
-        $resolved = $this->from($valueExpr);
+        $resolved = $this->resolveClosureReturnType($valueExpr) ?? $this->from($valueExpr);
 
         if (! $resolved instanceof ArrayType) {
             return $resolved ?? Type::mixed();

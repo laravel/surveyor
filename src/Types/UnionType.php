@@ -2,6 +2,7 @@
 
 namespace Laravel\Surveyor\Types;
 
+use Closure;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 
@@ -20,7 +21,35 @@ class UnionType extends AbstractType implements Contracts\CollapsibleType, Contr
         return $this->types;
     }
 
+    /**
+     * Whether a branch nobody could read is among the members.
+     */
+    public function isOpen(): bool
+    {
+        foreach ($this->types as $type) {
+            if ($type instanceof MixedType) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public function collapse(): Contracts\Type
+    {
+        return $this->fold(Type::either(...));
+    }
+
+    /**
+     * Collapse members that all describe the same value, as a docblock and the
+     * method body it belongs to do, so the more specific one wins at each key.
+     */
+    public function reconcile(): Contracts\Type
+    {
+        return $this->fold(Type::union(...));
+    }
+
+    protected function fold(Closure $combine): Contracts\Type
     {
         $groups = [];
 
@@ -30,34 +59,33 @@ class UnionType extends AbstractType implements Contracts\CollapsibleType, Contr
         }
 
         foreach ($groups as $class => $types) {
-            $groups[$class] = $this->collapseType($types, $class);
+            $groups[$class] = $this->collapseType($types, $class, $combine);
         }
 
-        return Type::union(
-            ...Arr::flatten(array_values($groups)),
-        );
+        return $combine(...Arr::flatten(array_values($groups)), ...($this->nullable ? [Type::null()] : []));
     }
 
-    protected function collapseType(Collection|array $types, string $class)
+    protected function collapseType(Collection|array $types, string $class, Closure $combine)
     {
         $types = is_array($types) ? collect($types) : $types;
 
         return match ($class) {
-            ArrayType::class => $this->collapseArrayType($types),
-            default => Type::union(...$types->all()),
+            ArrayType::class => $this->collapseArrayType($types, $combine),
+            default => $combine(...$types->all()),
         };
     }
 
-    protected function collapseArrayType(Collection $types)
+    protected function collapseArrayType(Collection $types, Closure $combine)
     {
         $dataKeys = $types->map(fn ($type) => array_keys($type->value));
         $requiredKeys = array_values(array_intersect(...$dataKeys->all()));
 
         $newData = [];
+        $optional = [];
 
         foreach ($types as $type) {
             foreach ($type->value as $key => $value) {
-                $value = $value->required(in_array($key, $requiredKeys));
+                $optional[$key] = ($optional[$key] ?? ! in_array($key, $requiredKeys)) || $value->isOptional();
 
                 $newData[$key] ??= [];
                 $newData[$key][] = $value;
@@ -65,7 +93,7 @@ class UnionType extends AbstractType implements Contracts\CollapsibleType, Contr
         }
 
         foreach ($newData as $key => $value) {
-            $newData[$key] = Type::union(...$value);
+            $newData[$key] = $combine(...$value)->optional($optional[$key]);
         }
 
         return Type::array($newData);

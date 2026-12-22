@@ -244,7 +244,7 @@ class ResourceController
 
             expect($result->getMethod('index')->returnType())->toEqual($analyzed
                 ? Type::arrayShape(Type::int(), Type::array(['custom' => Type::int(42)]))
-                : Type::array([]));
+                : ArrayType::undescribed());
         } finally {
             unlink($caller);
             unlink($fixture);
