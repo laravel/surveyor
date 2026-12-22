@@ -179,3 +179,52 @@ it('reads the keys and calls behind a tested value', function () {
         public function label(?Stringable $title) { return $title && $title->isNotEmpty() ? $title->toString() : null; }
     ', 'use Illuminate\Support\Stringable;'))->toBe(['label' => '?string']);
 });
+
+it('reads @method tags on a class and its traits', function () {
+    $path = createPhpFixture('namespace App;
+
+/**
+ * @method static \Illuminate\Support\Stringable tagged(string $name)
+ */
+trait TaggedFixtureTrait {}
+
+class TaggedFixture
+{
+    use TaggedFixtureTrait;
+
+    public static function __callStatic($name, $arguments) { return $arguments; }
+
+    public function call() { return static::tagged("Dune")->length(); }
+}');
+    require_once $path;
+
+    $result = app(Analyzer::class)->analyze($path)->result();
+
+    expect(describeType($result->getMethod('call')->returnType()))->toBe('int');
+});
+
+it('leaves relations out of attributesToArray, and lets one share the name of a column', function () {
+    Schema::create('shelves', function (Blueprint $table) {
+        $table->id();
+        $table->string('owner');
+    });
+
+    $path = createPhpFixture('namespace App\Models;
+
+class ShelfFixture extends \Illuminate\Database\Eloquent\Model
+{
+    protected $table = "shelves";
+
+    public function owner(): \Illuminate\Database\Eloquent\Relations\BelongsTo { return $this->belongsTo(User::class); }
+}');
+    require_once $path;
+
+    expect(returnTypesOf('
+        public function attributes(ShelfFixture $shelf) { return $shelf->attributesToArray(); }
+
+        public function all(ShelfFixture $shelf) { return $shelf->toArray(); }
+    ', 'use App\Models\ShelfFixture;'))->toBe([
+        'attributes' => '{id: int, owner: string}',
+        'all' => '{id: int, owner: ?User|string}',
+    ]);
+});
