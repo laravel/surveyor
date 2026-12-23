@@ -208,6 +208,25 @@ class Type
     }
 
     /**
+     * The type of a value PHP holds, where from() reads the name of a type:
+     * a constant that says "int" is a string.
+     */
+    public static function ofValue(mixed $value): Contracts\Type
+    {
+        if (is_string($value)) {
+            $type = self::string($value);
+
+            return $type instanceof ClassType ? $type->asClassString() : $type;
+        }
+
+        if (is_array($value) && $value !== []) {
+            return self::array(array_map(self::ofValue(...), $value));
+        }
+
+        return self::from($value);
+    }
+
+    /**
      * Flatten nested unions into $types, dropping empty members and unwrapping
      * variable states.
      *

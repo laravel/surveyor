@@ -334,7 +334,7 @@ class Reflector
             }
 
             if ($propertyReflection->isStatic() && $propertyReflection->hasDefaultValue()) {
-                return Type::from($propertyReflection->getValue());
+                return Type::ofValue($propertyReflection->getValue());
             }
         }
 
@@ -429,7 +429,7 @@ class Reflector
 
         $constantValue = $reflection->getConstant($constant);
 
-        return Type::from($constantValue);
+        return Type::ofValue($constantValue);
     }
 
     public function methodReturnType(ClassType|string $class, string $method, ?Node $node = null): array
