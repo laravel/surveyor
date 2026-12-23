@@ -8,7 +8,7 @@ use Illuminate\Http\Response;
 use Illuminate\Support\Collection;
 use Laravel\Surveyor\Analysis\Condition;
 use Laravel\Surveyor\NodeResolvers\AbstractResolver;
-use Laravel\Surveyor\NodeResolvers\Shared\ResolvesClosureReturnTypes;
+use Laravel\Surveyor\NodeResolvers\Shared\ResolvesArrayFunctions;
 use Laravel\Surveyor\NodeResolvers\Shared\ResolvesJsonResponses;
 use Laravel\Surveyor\Support\Iterables;
 use Laravel\Surveyor\Types;
@@ -20,7 +20,7 @@ use PhpParser\Node;
 
 class FuncCall extends AbstractResolver
 {
-    use ResolvesClosureReturnTypes, ResolvesJsonResponses;
+    use ResolvesArrayFunctions, ResolvesJsonResponses;
 
     public function resolve(Node\Expr\FuncCall $node)
     {
@@ -48,6 +48,10 @@ class FuncCall extends AbstractResolver
 
         if (in_array($name, ['collect', 'response'], true) && $collected = $this->handleEntities($name, $node)) {
             return $collected[0];
+        }
+
+        if ($known = $this->resolveArrayFunction($name, $node)) {
+            return $known;
         }
 
         $returnTypes = array_merge(
@@ -116,7 +120,8 @@ class FuncCall extends AbstractResolver
     {
         $args = array_map(fn ($arg) => $this->from($arg->value), $node->getArgs());
 
-        if (count($args) === 0) {
+        // Only a view with a name can be told from any other.
+        if (! ($args[0] ?? null) instanceof Types\StringType || $args[0]->value === null) {
             return [];
         }
 

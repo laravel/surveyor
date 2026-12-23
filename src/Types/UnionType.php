@@ -77,6 +77,10 @@ class UnionType extends AbstractType implements Contracts\CollapsibleType, Contr
 
     protected function collapseArrayType(Collection $types, Closure $combine)
     {
+        if ($types->every(fn ($type) => $type->isKnownEmpty())) {
+            return $types->first()->nullable($types->contains(fn ($type) => $type->isNullable()));
+        }
+
         $dataKeys = $types->map(fn ($type) => array_keys($type->value));
         $requiredKeys = array_values(array_intersect(...$dataKeys->all()));
 

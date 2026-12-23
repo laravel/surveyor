@@ -13,6 +13,10 @@ trait AddsValidationRules
     {
         $rules = $this->from($rulesArg);
 
+        if (! $rules instanceof ArrayType) {
+            return;
+        }
+
         foreach ($rules->value as $key => $value) {
             switch (true) {
                 case $value instanceof StringType:

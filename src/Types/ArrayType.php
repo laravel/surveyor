@@ -78,6 +78,24 @@ class ArrayType extends AbstractType implements Contracts\Type
         return (new self($merged))->withUnknownKeys($this->open || $other->hasUnknownKeys());
     }
 
+    /**
+     * Whether every key can be missing at once. PHP sends that as [], not {}.
+     */
+    public function mayBeEmpty(): bool
+    {
+        if ($this->value === [] || $this->isList()) {
+            return false;
+        }
+
+        foreach ($this->value as $type) {
+            if (! $type->isOptional()) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     public function hasUnknownKeys(): bool
     {
         return $this->open;
@@ -133,6 +151,6 @@ class ArrayType extends AbstractType implements Contracts\Type
 
     public function id(): string
     {
-        return $this->isKnownEmpty() ? 'empty' : json_encode($this->value);
+        return $this->isKnownEmpty() ? 'empty' : json_encode($this->value).($this->open ? '+' : '').($this->mayBeEmpty() ? '?' : '');
     }
 }

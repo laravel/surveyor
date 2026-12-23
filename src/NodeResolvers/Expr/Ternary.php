@@ -29,7 +29,7 @@ class Ternary extends AbstractResolver
 
         if (! $result->hasConditions()) {
             // Probably checking a variable for truthiness
-            $result->whenTrue(fn ($_, TypeContract $type) => $type->nullable(false));
+            $result->whenTrue(fn (Condition $condition, TypeContract $type) => $condition->type = $this->truthy($type) ?? Type::mixed());
         }
 
         // Narrow independent copies so neither branch changes the original type.
@@ -45,17 +45,8 @@ class Ternary extends AbstractResolver
         $if = $ifCondition->apply();
         $else = $elseCondition->toggle()->apply();
 
-        if ($this->scope->state()->canHandle($node->if)) {
-            $this->scope->state()->add($node->if, $if);
-        }
-
-        $ifType = $this->from($node->if);
-
-        if ($this->scope->state()->canHandle($node->else)) {
-            $this->scope->state()->add($node->else, $else);
-        }
-
-        $elseType = $this->from($node->else);
+        $ifType = $this->scope->state()->whileNarrowed($result->node, $if, fn () => $this->from($node->if));
+        $elseType = $this->scope->state()->whileNarrowed($result->node, $else, fn () => $this->from($node->else));
 
         return Type::either($ifType ?? Type::mixed(), $elseType ?? Type::mixed());
     }
@@ -64,6 +55,7 @@ class Ternary extends AbstractResolver
     {
         $type = Type::withoutNull(match (true) {
             $type instanceof VariableState => $type->type(),
+            $type instanceof Condition => $type->type,
             $type instanceof TypeContract => $type,
             default => Type::mixed(),
         });

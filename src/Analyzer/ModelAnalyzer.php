@@ -2,6 +2,7 @@
 
 namespace Laravel\Surveyor\Analyzer;
 
+use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Database\Eloquent\CastsAttributes;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Database\Eloquent\Casts\AsArrayObject;
@@ -13,6 +14,7 @@ use Illuminate\Database\Eloquent\Casts\AsEnumCollection;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelInspector;
+use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
 use Laravel\Surveyor\Analysis\Scope;
 use Laravel\Surveyor\Analyzed\ClassLikeResult;
@@ -24,6 +26,7 @@ use Laravel\Surveyor\Support\Markers;
 use Laravel\Surveyor\Types\ArrayType;
 use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
+use Laravel\Surveyor\Types\StringType;
 use Laravel\Surveyor\Types\Type;
 use ReflectionClass;
 use ReflectionMethod;
@@ -68,7 +71,7 @@ class ModelAnalyzer
                 hidden: $attribute['hidden'],
                 appended: $attribute['type'] !== null || $attribute['appended'],
             ));
-            $scope->state()->properties()->addManually($attribute['name'], $type, 0, 0, 0, 0);
+            $scope->state()->properties()->addManually($attribute['name'], $this->valueInPhp($attribute, $type), 0, 0, 0, 0);
         }
 
         foreach ($info['relations'] as $relation) {
@@ -119,10 +122,24 @@ class ModelAnalyzer
     }
 
     /**
+     * Code that reads a date from a model gets an object, and only JSON gets a string.
+     */
+    protected function valueInPhp(array $attribute, TypeContract $type): TypeContract
+    {
+        if (! $type instanceof StringType || ! preg_match('/^(immutable_)?date(time)?(:|$)/', (string) ($attribute['cast'] ?? ''), $matches)) {
+            return $type;
+        }
+
+        $date = $matches[1] === '' ? Date::now()::class : CarbonImmutable::class;
+
+        return (new ClassType($date))->nullable($type->isNullable())->optional($type->isOptional());
+    }
+
+    /**
      * The array a model turns into: its visible columns and appended
      * attributes, plus whichever relations happen to be loaded.
      */
-    public function serializedShape(string $model): ?ArrayType
+    public function serializedShape(string $model, bool $withRelations = true): ?ArrayType
     {
         if ((new ReflectionMethod($model, 'toArray'))->getDeclaringClass()->getName() !== Model::class) {
             return null;
@@ -141,8 +158,15 @@ class ModelAnalyzer
                 continue;
             }
 
+            if ($property->modelRelation && ! $withRelations) {
+                continue;
+            }
+
             if ($property->modelRelation) {
-                $shape[$model::$snakeAttributes ? Str::snake($property->name) : $property->name] ??= $property->type->optional();
+                $name = $model::$snakeAttributes ? Str::snake($property->name) : $property->name;
+
+                // A loaded relation takes the place of a column with the same name.
+                $shape[$name] = isset($shape[$name]) ? Type::either($shape[$name], $property->type->required()) : $property->type->optional();
             } elseif ($property->modelAttribute && ! $property->hidden) {
                 $shape[$property->name] = $property->appended ? $property->type : $property->type->optional();
             }

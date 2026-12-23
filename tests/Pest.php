@@ -6,6 +6,11 @@ use Laravel\Surveyor\Analyzer\AnalyzedCache;
 use Laravel\Surveyor\Analyzer\Analyzer;
 use Laravel\Surveyor\Parser\Parser;
 use Laravel\Surveyor\SurveyorServiceProvider;
+use Laravel\Surveyor\Types\ArrayShapeType;
+use Laravel\Surveyor\Types\ArrayType;
+use Laravel\Surveyor\Types\ClassType;
+use Laravel\Surveyor\Types\Contracts\Type;
+use Laravel\Surveyor\Types\UnionType;
 use Orchestra\Testbench\TestCase;
 
 /*
@@ -121,4 +126,52 @@ function parseCode(string $code, string $path = '/tmp/test.php'): array
     $parser = getParser();
 
     return $parser->parse("<?php\n\n".$code, $path);
+}
+
+/**
+ * The type each method of a made-up class returns, written out short:
+ * `?` before a type means nullable, `?` after a key means optional, and
+ * `...` that there may be more keys.
+ *
+ * @return array<string, string>
+ */
+function returnTypesOf(string $methods, string $imports = ''): array
+{
+    $name = 'Fixture'.bin2hex(random_bytes(6));
+    $path = createPhpFixture("namespace App;\n\n{$imports}\n\nclass {$name}\n{\n{$methods}\n}\n");
+
+    require $path;
+
+    $result = app(Analyzer::class)->analyze($path)->result();
+
+    return array_map(fn ($method) => describeType($method->returnType()), $result->publicMethods());
+}
+
+function describeType(?Type $type): string
+{
+    $described = match (true) {
+        $type instanceof UnionType => collect($type->types)->map(fn ($member) => describeType($member))->sort()->implode('|'),
+        $type instanceof ArrayShapeType => 'array<'.describeType($type->keyType).', '.describeType($type->valueType).'>',
+        $type instanceof ArrayType => describeArray($type),
+        $type instanceof ClassType => class_basename($type->value).($type->genericTypes() === [] ? '' : '<'.implode(', ', array_map(describeType(...), array_values($type->genericTypes()))).'>'),
+        $type === null => 'nothing',
+        default => strtolower(str_replace('Type', '', class_basename($type))),
+    };
+
+    return ($type?->isNullable() && ! in_array($described, ['null', 'mixed'], true) ? '?' : '').$described;
+}
+
+function describeArray(ArrayType $type): string
+{
+    if ($type->value === [] && ! $type->hasUnknownKeys()) {
+        return $type->isKnownEmpty() ? '[]' : 'array';
+    }
+
+    $items = [];
+
+    foreach ($type->value as $key => $value) {
+        $items[] = $key.($value->isOptional() ? '?' : '').': '.describeType($value);
+    }
+
+    return '{'.implode(', ', $type->hasUnknownKeys() ? [...$items, '...'] : $items).'}'.($type->mayBeEmpty() ? ' or []' : '');
 }

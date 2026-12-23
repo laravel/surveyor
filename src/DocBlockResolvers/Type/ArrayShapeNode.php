@@ -37,7 +37,7 @@ class ArrayShapeNode extends AbstractResolver
         $value = $this->from($item->valueType);
 
         if ($item->optional) {
-            $value = $key ? $key->optional() : $value->optional();
+            $value = ($value ?? Type::mixed())->optional();
         }
 
         return [$key, $value];

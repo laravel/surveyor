@@ -4,18 +4,13 @@ namespace Laravel\Surveyor\Result;
 
 use InvalidArgumentException;
 use Laravel\Surveyor\Debug\Debug;
+use Laravel\Surveyor\Support\ArrayWrites;
 use Laravel\Surveyor\Support\ShimmedNode;
-use Laravel\Surveyor\Types\ArrayShapeType;
 use Laravel\Surveyor\Types\ArrayType;
-use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
-use Laravel\Surveyor\Types\IntType;
-use Laravel\Surveyor\Types\MixedType;
-use Laravel\Surveyor\Types\StringType;
 use Laravel\Surveyor\Types\Type;
 use Laravel\Surveyor\Types\UnionType;
 use PhpParser\NodeAbstract;
-use Throwable;
 
 class StateTrackerItem
 {
@@ -27,6 +22,9 @@ class StateTrackerItem
 
     /** @var string[] */
     protected array $activeSnapshots = [];
+
+    /** @var array<string, TypeContract> */
+    protected array $narrowed = [];
 
     public function add(string $name, TypeContract $type, NodeAbstract $node, bool $fromDocBlock = false): VariableState
     {
@@ -157,10 +155,13 @@ class StateTrackerItem
         //
     }
 
+    /**
+     * @param  string|list<string|int|TypeContract|null>  $key
+     */
     public function updateArrayKey(string $name, string|array $key, TypeContract $type, NodeAbstract $node): void
     {
         $lastValue = $this->getLastSnapshotValue($name) ?? $this->getAtLine($name, $node);
-        $newType = $this->resolveArrayKeyType($lastValue, $key, $type);
+        $newType = ArrayWrites::set($lastValue?->type(), is_array($key) ? $key : [$key], $type);
         $changed = $this->getAttributes($newType, $node);
 
         $this->updateSnapshotOrVariable($name, $changed);
@@ -245,26 +246,6 @@ class StateTrackerItem
         return $this->getLastValue($name)?->type();
     }
 
-    /**
-     * Set a nested key, keeping each level an ArrayType with its other keys.
-     */
-    protected function withArrayPath(ArrayType $array, array $keys, TypeContract $type): ArrayType
-    {
-        $value = $array->value;
-        $key = array_shift($keys);
-
-        if ($keys === []) {
-            $value[$key] = $type;
-        } else {
-            $child = $value[$key] ?? null;
-            $child = $child instanceof VariableState ? $child->type() : $child;
-
-            $value[$key] = $this->withArrayPath($child instanceof ArrayType ? $child : new ArrayType([]), $keys, $type);
-        }
-
-        return new ArrayType($value);
-    }
-
     protected function withoutArrayPath(ArrayType $array, array $keys): ArrayType
     {
         $value = $array->value;
@@ -279,55 +260,31 @@ class StateTrackerItem
             $value[$key] = $this->withoutArrayPath($child, $keys);
         }
 
-        return new ArrayType($value);
+        return (new ArrayType($value))->withUnknownKeys($array->hasUnknownKeys());
     }
 
-    protected function resolveArrayKeyType(?VariableState $lastValue, string|array $key, TypeContract $type): TypeContract
+    /**
+     * Read an expression while a variable is known to be more than its last
+     * assignment says, as in one side of a ternary.
+     */
+    public function whileNarrowed(string $name, TypeContract $type, callable $read): mixed
     {
-        $key = is_array($key) ? $key : [$key];
+        $before = $this->narrowed;
+        $this->narrowed[$name] = $type;
 
-        if ($lastValue === null || $lastValue->type() instanceof MixedType) {
-            return $this->withArrayPath(new ArrayType([]), $key, $type);
+        try {
+            return $read();
+        } finally {
+            $this->narrowed = $before;
         }
-
-        if ($lastValue->type() instanceof ArrayType) {
-            return $this->withArrayPath($lastValue->type(), $key, $type);
-        }
-
-        if ($lastValue->type() instanceof ArrayShapeType) {
-            return $lastValue->type()->keyType;
-        }
-
-        if ($lastValue->type() instanceof UnionType) {
-            $existingTypes = $lastValue->type()->types;
-
-            try {
-                return new UnionType(
-                    array_map(fn ($t) => ! $t instanceof ArrayType ? $t : $this->withArrayPath($t, $key, $type), $existingTypes)
-                );
-            } catch (Throwable $e) {
-                Debug::error($e, 'Merging union types');
-            }
-        }
-
-        if ($lastValue->type() instanceof StringType) {
-            // Treating string as array
-            return Type::string();
-        }
-
-        if ($lastValue->type() instanceof IntType) {
-            return Type::int();
-        }
-
-        if ($lastValue->type() instanceof ClassType && $lastValue->type()->value === 'SplFixedArray') {
-            return Type::int();
-        }
-
-        return Type::mixed();
     }
 
     public function getAtLine(string $name, NodeAbstract $node): ?VariableState
     {
+        if (isset($this->narrowed[$name])) {
+            return VariableState::fromNode($this->narrowed[$name], $node);
+        }
+
         return $this->getAtLineFromSnapshot($name, $node)
             ?? $this->getAtLineFromVariables($name, $node);
         // ?? throw new InvalidArgumentException(
@@ -415,7 +372,8 @@ class StateTrackerItem
             ]);
         }
 
-        array_pop($this->activeSnapshots);
+        // A return already ended the snapshot of the block it is in, so this must not end the one around it.
+        $this->activeSnapshots = array_values(array_diff($this->activeSnapshots, [$key]));
         unset($this->snapshots[$key]);
 
         return $changed;

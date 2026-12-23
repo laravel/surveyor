@@ -71,6 +71,11 @@ class Util
         return strcasecmp($value, $declared) !== 0 && strcasecmp($value, $short) !== 0;
     }
 
+    public static function isVendorPath(string $path): bool
+    {
+        return str_contains($path, DIRECTORY_SEPARATOR.'vendor'.DIRECTORY_SEPARATOR);
+    }
+
     public static function resolveValidClass(string $value, Scope $scope): string
     {
         $value = $scope->getUse($value);

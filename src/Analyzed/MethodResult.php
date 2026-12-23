@@ -3,6 +3,7 @@
 namespace Laravel\Surveyor\Analyzed;
 
 use Laravel\Surveyor\Concerns\HasIgnoreMarker;
+use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
 use Laravel\Surveyor\Types\Type;
 
@@ -44,6 +45,13 @@ class MethodResult
 
     public function returnType(): TypeContract
     {
+        // The model inspector calls the relation, so it knows more than its body shows.
+        foreach ($this->modelRelation ? $this->returnTypes : [] as ['type' => $type]) {
+            if ($type instanceof ClassType && isset($type->genericTypes()['TRelatedModel'])) {
+                return $type;
+            }
+        }
+
         return Type::returned($this->returnTypes);
     }
 

@@ -15,7 +15,6 @@ use Laravel\Surveyor\Parser\DocBlockParser;
 use Laravel\Surveyor\Reflector\Reflector;
 use Laravel\Surveyor\Types\ArrayShapeType;
 use Laravel\Surveyor\Types\ArrayType;
-use Laravel\Surveyor\Types\CallableType;
 use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
 use Laravel\Surveyor\Types\Entities\JsonApiResourceResponse;
@@ -435,16 +434,7 @@ class ResourceAnalyzer
 
     protected function isJsonApiResource(string $resource): bool
     {
-        return class_exists($resource) && (is_subclass_of($resource, JsonApiResource::class) || $this->isPackageJsonApiResource($resource));
-    }
-
-    /**
-     * Laravel's JSON:API resources grew out of timacdonald/json-api, which many
-     * apps still use and which names its methods the same.
-     */
-    protected function isPackageJsonApiResource(string $resource): bool
-    {
-        return is_subclass_of($resource, 'TiMacDonald\\JsonApi\\JsonApiResource');
+        return class_exists($resource) && is_subclass_of($resource, JsonApiResource::class);
     }
 
     protected function resolveJsonApiDataShape(string $resource, ClassLikeResult $result, Scope $scope): void
@@ -453,26 +443,11 @@ class ResourceAnalyzer
             resourceClass: $resource,
             attributes: $this->resolveJsonApiAttributes($resource, $result, $scope),
             relationships: $this->resolveJsonApiRelationships($resource, $result, $scope),
-            links: $this->isPackageJsonApiResource($resource) ? $this->packageLinks($resource) : $this->resolveJsonApiMethodShape($result, 'toLinks'),
+            links: $this->resolveJsonApiMethodShape($result, 'toLinks'),
             meta: $this->resolveJsonApiMethodShape($result, 'toMeta'),
             isCollection: false,
-            additional: $this->isPackageJsonApiResource($resource) ? null : $this->resolveWithMethod($result),
+            additional: $this->resolveWithMethod($result),
         );
-    }
-
-    /**
-     * The package takes a list of Link objects and keys each by its own name.
-     */
-    protected function packageLinks(string $resource): ?TypeContract
-    {
-        if (str_starts_with((new ReflectionMethod($resource, 'toLinks'))->class, 'TiMacDonald\\')) {
-            return null;
-        }
-
-        return Type::arrayShape(Type::string(), new ArrayType([
-            'href' => Type::string(),
-            'meta' => Type::arrayShape(Type::string(), Type::mixed())->optional(),
-        ]));
     }
 
     protected function resolveJsonApiAttributes(string $resource, ClassLikeResult $result, Scope $scope): ?TypeContract
@@ -532,7 +507,7 @@ class ResourceAnalyzer
                 $relValue = $reflection->getProperty('relationships')->getDefaultValue();
 
                 if (is_array($relValue) && ! empty($relValue)) {
-                    return $this->resolveRelationshipListToTypes($relValue, $scope, optional: $this->isPackageJsonApiResource($resource));
+                    return $this->resolveRelationshipListToTypes($relValue, $scope);
                 }
             }
         } catch (Throwable $e) {
@@ -542,14 +517,6 @@ class ResourceAnalyzer
         // 2. Check toRelationships() method return type
         if ($method = $this->methodOf($resource, $result, 'toRelationships')) {
             $returnType = $method->returnType();
-
-            if ($returnType instanceof ArrayType && $this->isPackageJsonApiResource($resource)) {
-                return new ArrayType(array_map(
-                    // The package leaves out every relationship the request didn't ask to include.
-                    fn ($type) => $this->jsonApiRelationshipIdentifier($this->yieldsCollection($type))->optional(),
-                    $returnType->value,
-                ));
-            }
 
             if ($returnType instanceof ArrayType) {
                 // The method's array shape gives us relationship NAMES as keys; the values
@@ -569,30 +536,17 @@ class ResourceAnalyzer
      * Cardinality is detected by looking up the relationship name on the scope's
      * model properties (an ArrayShapeType indicates a to-many relation).
      */
-    protected function resolveRelationshipListToTypes(array $relationships, Scope $scope, bool $optional = false): ArrayType
+    protected function resolveRelationshipListToTypes(array $relationships, Scope $scope): ArrayType
     {
         $typed = [];
 
         foreach ($relationships as $key => $value) {
             // Could be ['author'] (indexed) or ['author' => UserResource::class] (keyed)
             $name = is_int($key) ? $value : $key;
-            $typed[$name] = $this->jsonApiRelationshipIdentifier($this->isToManyRelation($name, $scope))->optional($optional);
+            $typed[$name] = $this->jsonApiRelationshipIdentifier($this->isToManyRelation($name, $scope));
         }
 
         return new ArrayType($typed);
-    }
-
-    protected function yieldsCollection(TypeContract $type): bool
-    {
-        if ($type instanceof CallableType) {
-            $type = $type->returnType;
-        }
-
-        if ($type instanceof JsonApiResourceResponse) {
-            return $type->isCollection;
-        }
-
-        return $type instanceof ClassType && is_a($type->resolved(), ResourceCollection::class, true);
     }
 
     protected function isToManyRelation(string $name, Scope $scope): bool
