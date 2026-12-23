@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## v0.3.3 - 2026-12-23
+
+### What's Changed
+
+* Update composer.lock by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/121
+* Keep unquoted array shape keys named like pseudo-types by [@Priyank57](https://github.com/Priyank57) in https://github.com/laravel/surveyor/pull/124
+* Skip non-type array values when looking for resource types by [@Priyank57](https://github.com/Priyank57) in https://github.com/laravel/surveyor/pull/125
+
+### New Contributors
+
+* [@Priyank57](https://github.com/Priyank57) made their first contribution in https://github.com/laravel/surveyor/pull/124
+
+**Full Changelog**: https://github.com/laravel/surveyor/compare/v0.3.2...v0.3.3
+
 ## v0.3.2 - 2026-12-09
 
 ### What's Changed
@@ -40,9 +54,9 @@ All notable changes to this project will be documented in this file.
 * Guard unary minus against non-numeric types by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/86
 * Bump phpstan to level 2 by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/87
 * Remove security policy in favor of the org-wide default by [@pushpak1300](https://github.com/pushpak1300) in https://github.com/laravel/surveyor/pull/94
-* Bump shivammathur/setup-php from 2.37.2 to 2.40.0 in the github-actions group by [@dependabot](https://github.com/dependabot)[bot] in https://github.com/laravel/surveyor/pull/96
-* Bump symfony/yaml from 8.1.2 to 8.1.10 by [@dependabot](https://github.com/dependabot)[bot] in https://github.com/laravel/surveyor/pull/105
-* Bump symfony/http-foundation from 8.1.4 to 8.1.10 by [@dependabot](https://github.com/dependabot)[bot] in https://github.com/laravel/surveyor/pull/104
+* Bump shivammathur/setup-php from 2.37.2 to 2.40.0 in the github-actions group by [@dependabot](https://github.com/dependabot)\[bot\] in https://github.com/laravel/surveyor/pull/96
+* Bump symfony/yaml from 8.1.2 to 8.1.10 by [@dependabot](https://github.com/dependabot)\[bot\] in https://github.com/laravel/surveyor/pull/105
+* Bump symfony/http-foundation from 8.1.4 to 8.1.10 by [@dependabot](https://github.com/dependabot)\[bot\] in https://github.com/laravel/surveyor/pull/104
 * Security updates by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/109
 
 ### New Contributors
@@ -82,10 +96,10 @@ All notable changes to this project will be documented in this file.
 
 * Add Dependabot cooldown of 5 days by [@nunomaduro](https://github.com/nunomaduro) in https://github.com/laravel/surveyor/pull/51
 * Enable Dependabot auto-merge by [@nunomaduro](https://github.com/nunomaduro) in https://github.com/laravel/surveyor/pull/52
-* Bump actions/checkout from 6.0.2 to 6.0.3 in the github-actions group by [@dependabot](https://github.com/dependabot)[bot] in https://github.com/laravel/surveyor/pull/53
-* Bump shivammathur/setup-php from 2.37.1 to 2.37.2 in the github-actions group by [@dependabot](https://github.com/dependabot)[bot] in https://github.com/laravel/surveyor/pull/55
-* Bump actions/checkout from 6.0.3 to 7.0.0 in the github-actions group by [@dependabot](https://github.com/dependabot)[bot] in https://github.com/laravel/surveyor/pull/57
-* Bump actions/checkout from 7.0.0 to 7.0.1 in the github-actions group by [@dependabot](https://github.com/dependabot)[bot] in https://github.com/laravel/surveyor/pull/61
+* Bump actions/checkout from 6.0.2 to 6.0.3 in the github-actions group by [@dependabot](https://github.com/dependabot)\[bot\] in https://github.com/laravel/surveyor/pull/53
+* Bump shivammathur/setup-php from 2.37.1 to 2.37.2 in the github-actions group by [@dependabot](https://github.com/dependabot)\[bot\] in https://github.com/laravel/surveyor/pull/55
+* Bump actions/checkout from 6.0.3 to 7.0.0 in the github-actions group by [@dependabot](https://github.com/dependabot)\[bot\] in https://github.com/laravel/surveyor/pull/57
+* Bump actions/checkout from 7.0.0 to 7.0.1 in the github-actions group by [@dependabot](https://github.com/dependabot)\[bot\] in https://github.com/laravel/surveyor/pull/61
 * fix: resolve array cast to ArrayType instead of ArrayShapeType by [@alaminfirdows](https://github.com/alaminfirdows) in https://github.com/laravel/surveyor/pull/60
 * Fix analyzer state when given an empty path by [@Button99](https://github.com/Button99) in https://github.com/laravel/surveyor/pull/63
 * Plethora of performance improvements by [@ryangjchandler](https://github.com/ryangjchandler) in https://github.com/laravel/surveyor/pull/65
@@ -110,14 +124,14 @@ All notable changes to this project will be documented in this file.
 
 ### What's Changed
 
-* Bump shivammathur/setup-php from 2.37.0 to 2.37.1 in the github-actions group by [@dependabot](https://github.com/dependabot)[bot] in https://github.com/laravel/surveyor/pull/45
+* Bump shivammathur/setup-php from 2.37.0 to 2.37.1 in the github-actions group by [@dependabot](https://github.com/dependabot)\[bot\] in https://github.com/laravel/surveyor/pull/45
 * Resolve Inertia special prop types (defer, optional, lazy, always, merge) by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/48
 * Allow [@var](https://github.com/var) docblocks on array items to override inferred type by [@JasBogans](https://github.com/JasBogans) in https://github.com/laravel/surveyor/pull/41
 * Run tests in parallel by default by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/49
 
 ### New Contributors
 
-* [@dependabot](https://github.com/dependabot)[bot] made their first contribution in https://github.com/laravel/surveyor/pull/45
+* [@dependabot](https://github.com/dependabot)\[bot\] made their first contribution in https://github.com/laravel/surveyor/pull/45
 * [@JasBogans](https://github.com/JasBogans) made their first contribution in https://github.com/laravel/surveyor/pull/41
 
 **Full Changelog**: https://github.com/laravel/surveyor/compare/v0.2.4...v0.2.5
@@ -165,7 +179,7 @@ All notable changes to this project will be documented in this file.
 ### What's Changed
 
 * Create CHANGELOG.md by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/31
-* [0.x] Bump checkout action by [@jackbayliss](https://github.com/jackbayliss) in https://github.com/laravel/surveyor/pull/33
+* \[0.x\] Bump checkout action by [@jackbayliss](https://github.com/jackbayliss) in https://github.com/laravel/surveyor/pull/33
 * Analyze API resource responses by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/32
 
 ### New Contributors
@@ -174,9 +188,9 @@ All notable changes to this project will be documented in this file.
 
 **Full Changelog**: https://github.com/laravel/surveyor/compare/v0.1.10...v0.2.0
 
-## [Unreleased]
+## \[Unreleased\]
 
-## [v0.1.10] - 2026-04-30
+## \[v0.1.10\] - 2026-04-30
 
 ### What's Changed
 
