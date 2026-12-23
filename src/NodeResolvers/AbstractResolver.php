@@ -7,6 +7,7 @@ use Laravel\Surveyor\Debug\Debug;
 use Laravel\Surveyor\Parser\DocBlockParser;
 use Laravel\Surveyor\Reflector\Reflector;
 use Laravel\Surveyor\Resolvers\NodeResolver;
+use Laravel\Surveyor\Result\VariableState;
 use PhpParser\NodeAbstract;
 
 /**
@@ -51,7 +52,10 @@ abstract class AbstractResolver
             Debug::log('🔍 Analyzing Node: '.$node->getType());
         }
 
-        return $this->resolver->from($node, $this->scope);
+        $resolved = $this->resolver->from($node, $this->scope);
+
+        // An assignment answers with the state it left; what it is worth is the type.
+        return $resolved instanceof VariableState ? $resolved->type() : $resolved;
     }
 
     protected function fromOutsideOfCondition(NodeAbstract $node)

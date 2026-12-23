@@ -35,7 +35,7 @@ class ArrowFunction extends AbstractResolver
             $returnTypes[] = $this->from($node->returnType);
         }
 
-        return Type::union(...$returnTypes);
+        return Type::callable([], Type::union(...$returnTypes));
     }
 
     public function scope(): Scope

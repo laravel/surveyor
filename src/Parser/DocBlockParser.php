@@ -21,6 +21,8 @@ use PHPStan\PhpDocParser\Ast\PhpDoc\ExtendsTagValueNode;
 use PHPStan\PhpDocParser\Ast\PhpDoc\MixinTagValueNode;
 use PHPStan\PhpDocParser\Ast\PhpDoc\PhpDocNode;
 use PHPStan\PhpDocParser\Ast\PhpDoc\TemplateTagValueNode;
+use PHPStan\PhpDocParser\Ast\PhpDoc\TypeAliasImportTagValueNode;
+use PHPStan\PhpDocParser\Ast\PhpDoc\TypeAliasTagValueNode;
 use PHPStan\PhpDocParser\Ast\PhpDoc\UsesTagValueNode;
 use PHPStan\PhpDocParser\Ast\Type\CallableTypeNode;
 use PHPStan\PhpDocParser\Ast\Type\GenericTypeNode;
@@ -294,10 +296,9 @@ class DocBlockParser
         }
 
         if ($type instanceof UnionType) {
-            return Type::union(...array_map(
-                fn ($member) => $this->withoutUnboundTemplates($member, $templateNames),
-                $type->types,
-            ));
+            $members = array_map(fn ($member) => $this->withoutUnboundTemplates($member, $templateNames), $type->types);
+
+            return $type->isOpen() ? Type::either(...$members) : Type::union(...$members);
         }
 
         if ($type instanceof ClassType && count($type->genericTypes()) > 0) {
@@ -483,6 +484,37 @@ class DocBlockParser
         $this->parse($docBlock);
 
         return array_map(fn ($tag) => $tag->name, $this->templateTagValues());
+    }
+
+    /**
+     * The type @phpstan-type or @phpstan-import-type gives a name, read in the
+     * scope in hand. An import answers with the class to ask and its name there.
+     *
+     * @return TypeContract|array{0: string, 1: string}|null
+     */
+    public function parseTypeAlias(string $docBlock, string $name): TypeContract|array|null
+    {
+        [$parsed, $node] = [$this->parsed ?? null, $this->node];
+
+        try {
+            foreach ($this->parse($docBlock)->getTags() as $tag) {
+                if ($tag->value instanceof TypeAliasTagValueNode && $tag->value->alias === $name) {
+                    return $this->resolve($tag->value->type);
+                }
+
+                if ($tag->value instanceof TypeAliasImportTagValueNode && ($tag->value->importedAs ?? $tag->value->importedAlias) === $name) {
+                    return [$tag->value->importedFrom->name, $tag->value->importedAlias];
+                }
+            }
+
+            return null;
+        } finally {
+            if ($parsed !== null) {
+                $this->parsed = $parsed;
+            }
+
+            $this->node = $node;
+        }
     }
 
     protected function parse(string $docBlock): PhpDocNode

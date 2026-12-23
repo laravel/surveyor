@@ -3,15 +3,17 @@
 namespace Laravel\Surveyor\NodeResolvers\Expr;
 
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Http\Resources\MissingValue;
 use Laravel\Surveyor\NodeResolvers\AbstractResolver;
 use Laravel\Surveyor\NodeResolvers\Shared\ResolvesIgnoreMarkers;
-use Laravel\Surveyor\Result\VariableState;
 use Laravel\Surveyor\Support\Iterables;
 use Laravel\Surveyor\Types\ArrayType;
+use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
 use Laravel\Surveyor\Types\IntType;
 use Laravel\Surveyor\Types\StringType;
 use Laravel\Surveyor\Types\Type;
+use Laravel\Surveyor\Types\UnionType;
 use PhpParser\Node;
 
 class Array_ extends AbstractResolver
@@ -196,16 +198,27 @@ class Array_ extends AbstractResolver
     {
         if ($comment = $item->getDocComment()) {
             if ($type = $this->docBlockParser->parseVar($comment->getText())) {
-                return $type;
+                // The annotation says what the value is, not whether when() leaves the key out.
+                return $this->from($item->value)?->isOptional() ? $type->optional() : $type;
             }
         }
 
         $type = $this->from($item->value);
 
-        return match (true) {
-            $type instanceof VariableState => $type->type(),
-            $type instanceof TypeContract => $type,
-            default => Type::mixed(),
-        };
+        return $type instanceof TypeContract ? $this->withoutMissingValue($type) : Type::mixed();
+    }
+
+    /**
+     * A resource leaves out any key that holds a MissingValue.
+     */
+    protected function withoutMissingValue(TypeContract $type): TypeContract
+    {
+        if (! $type instanceof UnionType) {
+            return $type;
+        }
+
+        $present = array_filter($type->types, fn ($member) => ! $member instanceof ClassType || ! is_a($member->value, MissingValue::class, true));
+
+        return count($present) === count($type->types) ? $type : Type::either(...$present)->optional();
     }
 }

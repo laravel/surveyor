@@ -11,6 +11,7 @@ use Laravel\Surveyor\Types\Entities\JsonApiResourceResponse;
 use Laravel\Surveyor\Types\Entities\JsonResponse;
 use Laravel\Surveyor\Types\Entities\ResourceResponse;
 use Laravel\Surveyor\Types\IntType;
+use Laravel\Surveyor\Types\NullType;
 use Laravel\Surveyor\Types\Type;
 use PhpParser\Node;
 
@@ -23,8 +24,11 @@ trait ResolvesJsonResponses
     {
         $data = $this->namedArgument($args, 'data', 0);
 
+        $type = $data === null ? null : ($this->from($data) ?? Type::mixed());
+
         return new JsonResponse(
-            $data === null ? Type::array([]) : ($this->from($data) ?? Type::mixed()),
+            // Symfony sends null as an empty object.
+            $type === null || $type instanceof NullType ? Type::array([]) : $type,
             $this->statusFrom($this->namedArgument($args, 'status', 1)),
             class: $class,
         );

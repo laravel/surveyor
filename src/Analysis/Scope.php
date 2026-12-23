@@ -224,7 +224,7 @@ class Scope
             return SurveyorType::mixed();
         }
 
-        return $this->constants[$constant] ?? throw new Exception('Constant '.$constant.' not found');
+        return $this->constants[$constant] ?? SurveyorType::mixed();
     }
 
     public function setPendingDocBlock(Doc $docBlock): void
@@ -367,7 +367,7 @@ class Scope
     public function getUse(string $candidate): string
     {
         if (in_array($candidate, ['static', 'self'])) {
-            return $this->entityName;
+            return $this->entityName ?? $this->parent?->getUse($candidate) ?? $candidate;
         }
 
         if (str_starts_with($candidate, '\\')) {

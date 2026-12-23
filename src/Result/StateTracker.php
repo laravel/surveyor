@@ -65,7 +65,7 @@ class StateTracker
             $node,
             fn ($node) => $this->variableTracker->add($node->name, $type, $node),
             fn ($node) => $this->propertyTracker->add($node->name->name, $type, $node)
-        );
+        ) ?? VariableState::fromNode($type, $node);
     }
 
     public function addByReference(NodeAbstract $node, TypeContract $type): VariableState
@@ -143,6 +143,16 @@ class StateTracker
         );
     }
 
+    public function whileNarrowed(NodeAbstract $node, TypeContract $type, callable $read): mixed
+    {
+        return match (true) {
+            $node instanceof Node\Expr\Variable && is_string($node->name) => $this->variableTracker->whileNarrowed($node->name, $type, $read),
+            $node instanceof Node\Expr\PropertyFetch && $node->name instanceof Node\Identifier
+                && $node->var instanceof Node\Expr\Variable && $node->var->name === 'this' => $this->propertyTracker->whileNarrowed($node->name->name, $type, $read),
+            default => $read(),
+        };
+    }
+
     public function narrow(NodeAbstract $node, TypeContract $type, ?NodeAbstract $referenceNode = null): void
     {
         $this->route(
@@ -182,6 +192,12 @@ class StateTracker
      */
     protected function route(NodeAbstract $node, callable $onVariable, callable $onProperty): mixed
     {
+        // Nothing says which variable $$name or property $this->{$name} is.
+        if (($node instanceof Node\Expr\Variable && ! is_string($node->name))
+            || ($node instanceof Node\Expr\PropertyFetch && $node->name instanceof Node\Expr)) {
+            return null;
+        }
+
         switch (true) {
             case $node instanceof Node\Expr\Variable:
             case $node instanceof Node\Arg:
