@@ -3,6 +3,8 @@
 namespace Laravel\Surveyor\DocBlockResolvers\Type;
 
 use Laravel\Surveyor\DocBlockResolvers\AbstractResolver;
+use Laravel\Surveyor\Types\ArrayShapeType;
+use Laravel\Surveyor\Types\ArrayType;
 use Laravel\Surveyor\Types\MixedType;
 use Laravel\Surveyor\Types\Type;
 use Laravel\Surveyor\Types\UnionType;
@@ -21,6 +23,9 @@ class UnionTypeNode extends AbstractResolver
             }
         }
 
-        return Type::union(...$types);
+        // Naming some shapes next to array<string, mixed> says there are others.
+        $names = fn (string $class) => array_filter($types, fn ($type) => $type instanceof $class) !== [];
+
+        return $names(ArrayType::class) && $names(ArrayShapeType::class) ? Type::either(...$types) : Type::union(...$types);
     }
 }

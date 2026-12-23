@@ -348,13 +348,15 @@ class ModelAnalyzer
     {
         $typeMapping = [
             [
-                ['/^boolean(\\((0|1)\\))?/', '/^tinyint( unsigned)?(\\(\\d+\\))?$/', 'bool', 'boolean'],
+                ['/^boolean(\\((0|1)\\))?/', 'bool', 'boolean'],
                 Type::bool(),
             ],
             [
                 [
                     '/^(big)?serial/',
                     '/^(small|big)?int(eger)?( unsigned)?$/',
+                    // MySQL and SQLite have no boolean, so without a cast these come back as 0 and 1.
+                    '/^tinyint(\\(\\d+\\))?( unsigned)?$/',
                     'real',
                     'money',
                     'double precision',

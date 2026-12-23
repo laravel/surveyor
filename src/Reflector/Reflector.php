@@ -14,6 +14,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Foundation\Application;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Http\Resources\Json\ResourceCollection;
 use Illuminate\Support\Facades\Facade;
@@ -29,6 +30,7 @@ use Laravel\Surveyor\Parser\DocBlockParser;
 use Laravel\Surveyor\Support\Util;
 use Laravel\Surveyor\Types\ArrayShapeType;
 use Laravel\Surveyor\Types\ArrayType;
+use Laravel\Surveyor\Types\CallableType;
 use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
 use Laravel\Surveyor\Types\MixedType;
@@ -187,8 +189,28 @@ class Reflector
             'compact' => $this->handleFunctionCompact($node),
             'app' => $this->handleFunctionApp($node),
             'get_class_vars' => $this->handleFunctionGetClassVars($node),
+            'value' => $this->handleFunctionValue($node),
             default => null,
         };
+    }
+
+    /**
+     * value() calls a callback it is given, wherever that callback was kept.
+     */
+    protected function handleFunctionValue(?CallLike $node): ?array
+    {
+        if ($node === null || $node->isFirstClassCallable() || ! $argument = $node->getArgs()[0] ?? null) {
+            return null;
+        }
+
+        $given = $this->argumentType($node, $argument->value);
+        $kinds = $given instanceof UnionType ? $given->types : [$given];
+
+        if (! collect($kinds)->contains(fn ($kind) => $kind instanceof CallableType)) {
+            return null;
+        }
+
+        return [Type::either(...array_map(fn ($kind) => $kind instanceof CallableType ? $kind->returnType : $kind, $kinds))];
     }
 
     protected function handleFunctionArrayMerge(?CallLike $node): ?array
@@ -420,7 +442,8 @@ class Reflector
             return (new ClassType(Collection::class))->setGenericTypes([Type::int(), $property->type->valueType]);
         }
 
-        return $property?->type;
+        // Reading the property gives the column, and only JSON prefers the relation.
+        return $property?->column->type ?? $property?->type;
     }
 
     protected function inheritsUntypedResource(ReflectionClass $reflection): bool
@@ -513,14 +536,17 @@ class Reflector
             if ($methodReflection !== null) {
                 $method = $methodReflection->getName();
 
-                if ($methodReflection->hasReturnType()) {
-                    $returnTypes[] = $this->returnType($methodReflection->getReturnType());
+                $documented = $this->parseMethodDocBlock($methodReflection, $reflection, $node);
+                $native = $methodReflection->getReturnType();
+                $receiver = $this->scope->getReceiverType();
+
+                if ($documented === [] && $receiver && $native instanceof ReflectionNamedType && $native->getName() === 'static') {
+                    $returnTypes[] = (clone $receiver)->nullable($native->allowsNull());
+                } elseif ($native !== null) {
+                    $returnTypes[] = $this->returnType($native);
                 }
 
-                array_push(
-                    $returnTypes,
-                    ...$this->parseMethodDocBlock($methodReflection, $reflection, $node)
-                );
+                array_push($returnTypes, ...$documented);
             }
 
             if ($reflection->getDocComment()) {
@@ -560,7 +586,10 @@ class Reflector
                     }
 
                     if ($mixinReflection->hasMethod($method)) {
-                        array_push($returnTypes, ...$this->methodReturnType($mixin, $method, $node));
+                        $mixed = $this->methodReturnType($mixin, $method, $node);
+                        $returnsSelf = count($mixed) === 1 && $mixed[0]->id() === $mixin->id() && $this->staysInChain($reflection);
+
+                        array_push($returnTypes, ...($returnsSelf ? [$class instanceof ClassType ? clone $class : new ClassType($className)] : $mixed));
                         break;
                     }
                 }
@@ -584,21 +613,22 @@ class Reflector
             $methodScope = $this->classScope($this->scope);
 
             if ($methodScope === null && $methodReflection !== null
-                && $methodReflection->getFileName() === $reflection->getFileName() && $this->mayReturnResource($returnTypes)) {
+                && $methodReflection->getFileName() === $reflection->getFileName()
+                && ($this->mayReturnResource($returnTypes) || ($this->containsJsonResponse($returnTypes) && ! Util::isVendorPath($reflection->getFileName() ?: '')))) {
                 $methodScope = $this->analyzedClassScope($reflection);
             }
 
             if ($methodScope?->result()?->name() === $reflection->getName() && $methodReflection !== null) {
                 $analyzedMethod = $methodScope->result()->getMethod($method);
 
-                if ($analyzedMethod === null && $this->containsResourceType(Type::union(...$returnTypes))
+                if ($analyzedMethod === null && ($this->containsResourceType(Type::union(...$returnTypes)) || $this->containsJsonResponse($returnTypes))
                     && $methodReflection->getDeclaringClass()->getName() === $reflection->getName()) {
                     $analyzedMethod = $this->analyzeMethodNow($methodReflection, $methodScope);
                 }
 
                 $inferred = $analyzedMethod?->returnType();
 
-                if ($inferred !== null && $this->containsResourceType($inferred)) {
+                if ($inferred !== null && ($this->containsResourceType($inferred) || $this->containsJsonResponse([$inferred]))) {
                     $returnTypes[] = $inferred;
                     $described = Type::union(...$returnTypes);
                     $returnTypes = [$described instanceof UnionType ? $described->reconcile() : $described];
@@ -738,6 +768,28 @@ class Reflector
         };
     }
 
+    /**
+     * Whether a class that passes unknown calls on hands itself back when the
+     * object behind it returns itself, as a decorated query does.
+     */
+    protected function staysInChain(ReflectionClass $class): bool
+    {
+        if (! $class->hasMethod('__call')) {
+            return false;
+        }
+
+        $forward = $class->getMethod('__call');
+        $lines = $forward->getFileName() ? file($forward->getFileName()) : false;
+
+        if ($lines === false) {
+            return false;
+        }
+
+        $body = implode('', array_slice($lines, $forward->getStartLine() - 1, $forward->getEndLine() - $forward->getStartLine() + 1));
+
+        return preg_match('/\breturn \$this;|->forwardDecoratedCallTo\(/', $body) === 1;
+    }
+
     protected function isLocalScope(ClassType $model, string $method): bool
     {
         if (! is_a($model->value, Model::class, true)) {
@@ -837,6 +889,17 @@ class Reflector
         } finally {
             $this->setScope($scope);
         }
+    }
+
+    protected function containsJsonResponse(array $types): bool
+    {
+        foreach ($types as $type) {
+            if ($type instanceof UnionType ? $this->containsJsonResponse($type->types) : $type instanceof ClassType && $type->resolved() === JsonResponse::class) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     protected function containsResourceType(TypeContract $type): bool

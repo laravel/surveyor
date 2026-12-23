@@ -19,6 +19,7 @@ use Laravel\Surveyor\NodeResolvers\Shared\AddsValidationRules;
 use Laravel\Surveyor\NodeResolvers\Shared\ResolvesArraySubsets;
 use Laravel\Surveyor\NodeResolvers\Shared\ResolvesCollectionCalls;
 use Laravel\Surveyor\NodeResolvers\Shared\ResolvesEloquentAttributes;
+use Laravel\Surveyor\NodeResolvers\Shared\ResolvesInertiaProps;
 use Laravel\Surveyor\NodeResolvers\Shared\ResolvesJsonResponses;
 use Laravel\Surveyor\NodeResolvers\Shared\ResolvesWrappedResources;
 use Laravel\Surveyor\Support\Util;
@@ -40,7 +41,7 @@ use Throwable;
 
 class StaticCall extends AbstractResolver
 {
-    use AddsValidationRules, ResolvesArraySubsets, ResolvesCollectionCalls, ResolvesEloquentAttributes, ResolvesJsonResponses, ResolvesWrappedResources;
+    use AddsValidationRules, ResolvesArraySubsets, ResolvesCollectionCalls, ResolvesEloquentAttributes, ResolvesInertiaProps, ResolvesJsonResponses, ResolvesWrappedResources;
 
     public function resolve(Node\Expr\StaticCall $node)
     {
@@ -259,32 +260,9 @@ class StaticCall extends AbstractResolver
             return [];
         }
 
-        $propClass = match ($method) {
-            'defer' => 'Inertia\\DeferProp',
-            'optional' => 'Inertia\\OptionalProp',
-            'lazy' => 'Inertia\\LazyProp',
-            'always' => 'Inertia\\AlwaysProp',
-            'merge', 'deepMerge' => 'Inertia\\MergeProp',
-            'once' => 'Inertia\\OnceProp',
-            'scroll' => 'Inertia\\ScrollProp',
-            default => null,
-        };
+        $prop = $this->inertiaPropFrom($method, $node);
 
-        if ($propClass !== null) {
-            $args = $node->getArgs();
-
-            // Every helper takes its value first, either directly or as a callback.
-            $value = empty($args)
-                ? Type::mixed()
-                : ($this->resolveClosureReturnType($args[0]->value) ?? $this->from($args[0]->value) ?? Type::mixed());
-
-            $prop = new InertiaProp($propClass, $value);
-
-            // These are left out of the first page load until asked for.
-            return [in_array($method, ['defer', 'optional', 'lazy'], true) ? $prop->optional() : $prop];
-        }
-
-        return [];
+        return $prop === null ? [] : [$prop];
     }
 
     protected function rememberSharedProps(string $method, Node\Expr\StaticCall $node): void
