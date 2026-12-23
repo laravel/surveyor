@@ -20,15 +20,19 @@ class Match_ extends AbstractResolver
         $armTypes = [];
 
         foreach ($node->arms as $arm) {
-            foreach ($arm->conds ?? [] as $cond) {
-                $this->scope->startConditionAnalysis();
-                $this->from($cond);
-                $this->scope->endConditionAnalysis();
-            }
+            $armTypes[] = $this->scope->state()->narrowOnlyWithin(function () use ($arm) {
+                foreach ($arm->conds ?? [] as $cond) {
+                    $this->scope->startConditionAnalysis();
+                    $this->from($cond);
+                    $this->scope->endConditionAnalysis();
+                }
 
-            $this->startCapturing($arm);
-            $armTypes[] = $this->from($arm->body) ?? Type::mixed();
-            $this->capture($arm);
+                $this->startCapturing($arm);
+                $type = $this->from($arm->body) ?? Type::mixed();
+                $this->capture($arm);
+
+                return $type;
+            });
         }
 
         return Type::either(...$armTypes);

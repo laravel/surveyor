@@ -2,6 +2,7 @@
 
 namespace Laravel\Surveyor\NodeResolvers\Shared;
 
+use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
 use Laravel\Surveyor\Types\Type;
 use PhpParser\Node;
 
@@ -13,12 +14,12 @@ trait RemembersClosures
 {
     use ResolvesClosureReturnTypes;
 
-    protected function rememberClosure(Node\Expr\Closure|Node\Expr\ArrowFunction $node): void
+    protected function rememberClosure(Node\Expr\Closure|Node\Expr\ArrowFunction $node, ?TypeContract $returnType = null): void
     {
         if ($this->scope->entityName() !== null) {
             return;
         }
 
-        $this->scope->addClosure($node, $this->resolveClosureReturnType($node) ?? Type::mixed());
+        $this->scope->addClosure($node, $returnType ?? $this->resolveClosureReturnType($node) ?? Type::mixed());
     }
 }

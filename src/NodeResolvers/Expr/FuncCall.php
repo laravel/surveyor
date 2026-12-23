@@ -29,11 +29,7 @@ class FuncCall extends AbstractResolver
         if ($this->scope->state()->canHandle($node->name)) {
             $type = $this->scope->state()->getAtLine($node->name)?->type();
 
-            if ($type === null || ! $type instanceof Types\CallableType) {
-                return Type::mixed();
-            }
-
-            return $type->returnType;
+            return $type instanceof Types\CallableType ? $type->returnType : $this->invoke($type, $node);
         }
 
         if ($node->name instanceof Node\Expr\ArrayDimFetch) {
@@ -41,7 +37,7 @@ class FuncCall extends AbstractResolver
         }
 
         if (! $node->name instanceof Node\Name) {
-            return Type::mixed();
+            return $this->invoke($this->from($node->name), $node);
         }
 
         $name = $node->name->toString();
@@ -60,6 +56,15 @@ class FuncCall extends AbstractResolver
         );
 
         return Type::union(...$returnTypes);
+    }
+
+    protected function invoke(mixed $target, Node\Expr\FuncCall $node): Types\Contracts\Type
+    {
+        if (! $target instanceof Types\ClassType || $target->isClassString() || $node->isFirstClassCallable() || ! method_exists($target->resolved(), '__invoke')) {
+            return Type::mixed();
+        }
+
+        return $this->from(new Node\Expr\MethodCall($node->name, '__invoke', $node->args, $node->getAttributes())) ?? Type::mixed();
     }
 
     protected function handleEntities(string $name, Node\Expr\FuncCall $node): array

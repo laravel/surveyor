@@ -7,6 +7,8 @@ use Illuminate\Support\HigherOrderCollectionProxy;
 use Laravel\Surveyor\Support\Iterables;
 use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
+use Laravel\Surveyor\Types\IntersectionType;
+use Laravel\Surveyor\Types\MixedType;
 use Laravel\Surveyor\Types\StringType;
 use Laravel\Surveyor\Types\Type;
 
@@ -43,5 +45,23 @@ trait ResolvesHigherOrderCalls
         [$key, $value] = Iterables::parts($collection);
 
         return $this->resultWithCallback($collection, $method->value, $key, $value, fn () => $read($value));
+    }
+
+    /**
+     * A value of type A&B has what A has and what B has.
+     *
+     * @param  callable(TypeContract): ?TypeContract  $read
+     */
+    protected function fromAnyMember(IntersectionType $type, callable $read): TypeContract
+    {
+        foreach ($type->types as $member) {
+            $result = $read($member);
+
+            if ($result !== null && ! $result instanceof MixedType) {
+                return $result;
+            }
+        }
+
+        return Type::mixed();
     }
 }
