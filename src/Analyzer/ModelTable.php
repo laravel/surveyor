@@ -60,6 +60,22 @@ class ModelTable
     }
 
     /**
+     * The best there is to know about the table: its real columns or, without
+     * those, the ones its migrations describe.
+     *
+     * @param  array{connection: string|null, name: string}  $table
+     * @return array{columns: list<array{name: string, type: string, nullable: bool}>, complete: bool}
+     */
+    public static function describe(array $table): array
+    {
+        $columns = static::columns($table) ?? [];
+
+        return $columns === []
+            ? MigrationSchema::table($table) ?? ['columns' => [], 'complete' => false]
+            : ['columns' => $columns, 'complete' => true];
+    }
+
+    /**
      * A hash of the table's columns, or null when the database can't be asked.
      *
      * @param  array{connection: string|null, name: string}  $table
@@ -85,5 +101,6 @@ class ModelTable
     {
         static::$unreachable = [];
         static::$columns = [];
+        MigrationSchema::flush();
     }
 }
