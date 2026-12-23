@@ -3,9 +3,12 @@
 namespace Laravel\Surveyor\NodeResolvers\Shared;
 
 use Laravel\Surveyor\Analysis\Condition;
+use Laravel\Surveyor\Result\VariableState;
+use Laravel\Surveyor\Types\ArrayType;
 use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\MultiType;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
+use Laravel\Surveyor\Types\IntersectionType;
 use Laravel\Surveyor\Types\NullType;
 use Laravel\Surveyor\Types\StringType;
 use Laravel\Surveyor\Types\Type;
@@ -45,6 +48,18 @@ trait ResolvesPropertyFetches
         ?TypeContract $type,
         Node\Expr\PropertyFetch|Node\Expr\NullsafePropertyFetch|Node\Expr\StaticPropertyFetch $node,
     ): TypeContract {
+        if ($type instanceof IntersectionType) {
+            return $this->fromAnyMember($type, function (TypeContract $member) use ($node) {
+                if ($member instanceof ArrayType) {
+                    $value = $node->name instanceof Node\Identifier ? $member->value[$node->name->name] ?? null : null;
+
+                    return $value instanceof VariableState ? $value->type() : $value;
+                }
+
+                return $this->propertyOf($member, $node);
+            });
+        }
+
         if (! $type instanceof ClassType) {
             return Type::mixed();
         }

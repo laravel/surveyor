@@ -13,7 +13,9 @@ use Laravel\Surveyor\Support\Paginators;
 use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
 use Laravel\Surveyor\Types\Entities\InertiaProp;
+use Laravel\Surveyor\Types\Entities\InertiaRender;
 use Laravel\Surveyor\Types\Entities\ResourceResponse;
+use Laravel\Surveyor\Types\IntersectionType;
 use Laravel\Surveyor\Types\NullType;
 use Laravel\Surveyor\Types\StringType;
 use Laravel\Surveyor\Types\Type;
@@ -50,6 +52,10 @@ trait ResolvesMethodCalls
 
     protected function resolveMethodCallOn(?TypeContract $var, Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall $node): TypeContract
     {
+        if ($var instanceof IntersectionType) {
+            return $this->fromAnyMember($var, fn (TypeContract $member) => $this->resolveMethodCallOn($member, $node));
+        }
+
         if (! $var instanceof ClassType) {
             return Type::mixed();
         }
@@ -102,6 +108,10 @@ trait ResolvesMethodCalls
 
         if ($response = $this->resolveJsonResponseCall($var, $methodName->value, $node)) {
             return $response;
+        }
+
+        if ($var instanceof InertiaRender && $methodName->value === 'toResponse') {
+            return $var->sent();
         }
 
         if ($var instanceof ResourceResponse && $methodName->value === 'resolve') {

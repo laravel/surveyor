@@ -3,6 +3,7 @@
 namespace Laravel\Surveyor\DocBlockResolvers\Type;
 
 use Laravel\Surveyor\DocBlockResolvers\AbstractResolver;
+use Laravel\Surveyor\Types\ArrayType;
 use Laravel\Surveyor\Types\StringType;
 use Laravel\Surveyor\Types\Type;
 use PHPStan\PhpDocParser\Ast;
@@ -23,7 +24,7 @@ class ArrayShapeNode extends AbstractResolver
             }
         }
 
-        return Type::array($items);
+        return $items === [] && $node->sealed ? (new ArrayType([]))->asKnownEmpty() : Type::array($items);
     }
 
     protected function resolveItem(Ast\Type\ArrayShapeItemNode $item)
@@ -34,10 +35,10 @@ class ArrayShapeNode extends AbstractResolver
             $item->keyName instanceof Ast\Type\IdentifierTypeNode => new StringType($item->keyName->name),
             default => $this->from($item->keyName),
         };
-        $value = $this->from($item->valueType);
+        $value = $this->from($item->valueType) ?? Type::mixed();
 
         if ($item->optional) {
-            $value = ($value ?? Type::mixed())->optional();
+            $value = $value->optional();
         }
 
         return [$key, $value];

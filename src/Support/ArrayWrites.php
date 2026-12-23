@@ -23,6 +23,11 @@ use Laravel\Surveyor\Types\UnionType;
 class ArrayWrites
 {
     /**
+     * How many shapes an array may have while it's being built. Past this they are joined into one.
+     */
+    protected const MOST_SHAPES = 16;
+
+    /**
      * @param  list<string|int|TypeContract|null>  $path
      */
     public static function set(?TypeContract $target, array $path, TypeContract $value): TypeContract
@@ -37,7 +42,7 @@ class ArrayWrites
         }
 
         if ($target instanceof UnionType) {
-            return Type::either(...array_map(fn ($member) => self::set($member, $path, $value), $target->types));
+            return self::limitShapes(Type::either(...array_map(fn ($member) => self::set($member, $path, $value), $target->types)));
         }
 
         if ($target instanceof ArrayType) {
@@ -57,7 +62,7 @@ class ArrayWrites
 
             return (new ClassType($target->value))->setGenericTypes([
                 self::joinedKey($key, $path[0], false),
-                Type::either($item, Iterables::widen(self::set($item, array_slice($path, 1), $value))),
+                self::limitShapes(Type::either($item, Iterables::widen(self::set($item, array_slice($path, 1), $value)))),
             ]);
         }
 
@@ -95,7 +100,7 @@ class ArrayWrites
 
         [, $item] = Iterables::parts($array);
 
-        return Type::arrayShape($key === null ? Type::int() : Iterables::anyKey(), Type::either($item, $new));
+        return Type::arrayShape($key === null ? Type::int() : Iterables::anyKey(), self::limitShapes(Type::either($item, $new)));
     }
 
     /**
@@ -114,8 +119,63 @@ class ArrayWrites
 
         return Type::arrayShape(
             self::joinedKey($array->keyType, $key, $rest !== []),
-            Type::either($array->valueType, Iterables::widen($new)),
+            self::limitShapes(Type::either($array->valueType, Iterables::widen($new))),
         );
+    }
+
+    /**
+     * Kept apart, the shapes a run of branches can build double in number with every branch.
+     */
+    public static function limitShapes(TypeContract $type): TypeContract
+    {
+        if (! $type instanceof UnionType || count($type->types) <= self::MOST_SHAPES) {
+            return $type;
+        }
+
+        $lists = array_filter($type->types, fn ($member) => $member instanceof ArrayShapeType);
+        $keyed = array_filter($type->types, fn ($member) => $member instanceof ArrayType && ! $member->isList());
+        $joined = array_diff_key($type->types, $lists, $keyed);
+
+        foreach (collect($lists)->groupBy(fn ($list) => $list->keyType->toString()) as $group) {
+            $joined[] = Type::arrayShape($group[0]->keyType, Type::either(...$group->map->valueType))
+                ->nullable($group->contains->isNullable());
+        }
+
+        if ($keyed !== []) {
+            $joined[] = self::joinKeyed(array_values($keyed));
+        }
+
+        return Type::either(...$joined);
+    }
+
+    /**
+     * One shape with every key any of them has, optional where another lacks it.
+     *
+     * @param  non-empty-list<ArrayType>  $arrays
+     */
+    protected static function joinKeyed(array $arrays): ArrayType
+    {
+        $found = [];
+        $counts = [];
+
+        foreach ($arrays as $array) {
+            foreach ($array->value as $key => $type) {
+                $type = $type instanceof VariableState ? $type->type() : $type;
+                $found[$key][$type->toString()] = $type;
+                $counts[$key] = ($counts[$key] ?? 0) + ($type->isOptional() ? 0 : 1);
+            }
+        }
+
+        $values = [];
+
+        foreach ($found as $key => $types) {
+            $type = self::limitShapes(Type::either(...array_values($types)));
+            $values[$key] = $type->optional($counts[$key] < count($arrays));
+        }
+
+        return (new ArrayType($values))
+            ->withUnknownKeys(array_filter($arrays, fn ($array) => $array->hasUnknownKeys()) !== [])
+            ->nullable(array_filter($arrays, fn ($array) => $array->isNullable()) !== []);
     }
 
     /**

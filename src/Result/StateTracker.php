@@ -143,6 +143,11 @@ class StateTracker
         );
     }
 
+    public function narrowOnlyWithin(callable $read): mixed
+    {
+        return $this->variableTracker->narrowOnlyWithin(fn () => $this->propertyTracker->narrowOnlyWithin($read));
+    }
+
     public function whileNarrowed(NodeAbstract $node, TypeContract $type, callable $read): mixed
     {
         return match (true) {

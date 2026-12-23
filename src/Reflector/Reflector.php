@@ -33,6 +33,10 @@ use Laravel\Surveyor\Types\ArrayType;
 use Laravel\Surveyor\Types\CallableType;
 use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
+use Laravel\Surveyor\Types\Entities\InertiaRender;
+use Laravel\Surveyor\Types\Entities\JsonApiResourceResponse;
+use Laravel\Surveyor\Types\Entities\JsonResponse as JsonResponseEntity;
+use Laravel\Surveyor\Types\Entities\ResourceResponse;
 use Laravel\Surveyor\Types\MixedType;
 use Laravel\Surveyor\Types\ObjectType;
 use Laravel\Surveyor\Types\TemplateTagType;
@@ -49,6 +53,7 @@ use ReflectionMethod;
 use ReflectionNamedType;
 use ReflectionProperty;
 use ReflectionUnionType;
+use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 use Throwable;
 use WeakMap;
 
@@ -358,7 +363,7 @@ class Reflector
             return $wrapped === null ? Type::mixed() : new ClassType($wrapped);
         }
 
-        if ($reflection->hasProperty($name)) {
+        if ($reflection->hasProperty($name) && ! $this->goesThroughMagicGet($reflection, $name)) {
             $propertyReflection = $reflection->getProperty($name);
 
             if (
@@ -426,6 +431,31 @@ class Reflector
         }
 
         return null;
+    }
+
+    /**
+     * PHP hands a property the caller can't see to __get(), so $boat->hidden is
+     * the column of that name and not the list Eloquent keeps in $hidden.
+     */
+    protected function goesThroughMagicGet(ReflectionClass $reflection, string $name): bool
+    {
+        $property = $reflection->getProperty($name);
+
+        if ($property->isPublic() || ! $reflection->hasMethod('__get')) {
+            return false;
+        }
+
+        $caller = $this->scope->entityName();
+
+        if ($caller === null) {
+            return true;
+        }
+
+        $declaring = $property->getDeclaringClass()->getName();
+
+        return $property->isPrivate()
+            ? $caller !== $declaring
+            : ! is_a($caller, $declaring, true) && ! is_a($declaring, $caller, true);
     }
 
     /**
@@ -639,6 +669,11 @@ class Reflector
                 }
             }
 
+            if ($methodReflection !== null && $this->declaresOnlyAResponse($returnTypes)
+                && ($sent = $this->typeFromBody($methodReflection)) && $this->showsWhatIsSent($sent)) {
+                return [$sent];
+            }
+
             if ($methodReflection !== null && $this->saysLittle($returnTypes) && $inferred = $this->typeFromBody($methodReflection, calledAsParent: $node instanceof Expr\StaticCall && $node->class instanceof Node\Name && $node->class->toString() === 'parent')) {
                 return [$inferred];
             }
@@ -804,6 +839,31 @@ class Reflector
 
         return $reflection->hasMethod('scope'.ucfirst($method))
             || ($reflection->hasMethod($method) && $reflection->getMethod($method)->getAttributes(LocalScope::class) !== []);
+    }
+
+    /**
+     * `: Response` is true of any page, JSON or redirect, so it never says which one a helper sends.
+     *
+     * @param  list<TypeContract>  $returnTypes
+     */
+    protected function declaresOnlyAResponse(array $returnTypes): bool
+    {
+        $declared = $returnTypes === [] ? null : Type::union(...$returnTypes);
+
+        return $declared !== null && ! $this->showsWhatIsSent($declared) && collect($declared instanceof UnionType ? $declared->types : [$declared])
+            ->contains(fn (TypeContract $type) => $type instanceof ClassType
+                && (is_a($type->resolved(), SymfonyResponse::class, true) || is_a($type->resolved(), 'Inertia\\Response', true)));
+    }
+
+    protected function showsWhatIsSent(TypeContract $type): bool
+    {
+        return match (true) {
+            $type instanceof UnionType => collect($type->types)->contains(fn (TypeContract $member) => $this->showsWhatIsSent($member)),
+            default => $type instanceof InertiaRender
+                || $type instanceof JsonResponseEntity
+                || $type instanceof ResourceResponse
+                || $type instanceof JsonApiResourceResponse,
+        };
     }
 
     /**
