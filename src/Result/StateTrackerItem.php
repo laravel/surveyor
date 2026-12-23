@@ -431,7 +431,7 @@ class StateTrackerItem
 
         $newState = $this->add(
             $name,
-            Type::either(...array_map(fn ($state) => $state->type(), $states)),
+            ArrayWrites::limitShapes(Type::either(...array_map(fn ($state) => $state->type(), $states))),
             $node,
         );
 
