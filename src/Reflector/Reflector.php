@@ -30,6 +30,7 @@ use Laravel\Surveyor\Parser\DocBlockParser;
 use Laravel\Surveyor\Support\Util;
 use Laravel\Surveyor\Types\ArrayShapeType;
 use Laravel\Surveyor\Types\ArrayType;
+use Laravel\Surveyor\Types\CallableType;
 use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
 use Laravel\Surveyor\Types\MixedType;
@@ -188,8 +189,28 @@ class Reflector
             'compact' => $this->handleFunctionCompact($node),
             'app' => $this->handleFunctionApp($node),
             'get_class_vars' => $this->handleFunctionGetClassVars($node),
+            'value' => $this->handleFunctionValue($node),
             default => null,
         };
+    }
+
+    /**
+     * value() calls a callback it is given, wherever that callback was kept.
+     */
+    protected function handleFunctionValue(?CallLike $node): ?array
+    {
+        if ($node === null || $node->isFirstClassCallable() || ! $argument = $node->getArgs()[0] ?? null) {
+            return null;
+        }
+
+        $given = $this->argumentType($node, $argument->value);
+        $kinds = $given instanceof UnionType ? $given->types : [$given];
+
+        if (! collect($kinds)->contains(fn ($kind) => $kind instanceof CallableType)) {
+            return null;
+        }
+
+        return [Type::either(...array_map(fn ($kind) => $kind instanceof CallableType ? $kind->returnType : $kind, $kinds))];
     }
 
     protected function handleFunctionArrayMerge(?CallLike $node): ?array

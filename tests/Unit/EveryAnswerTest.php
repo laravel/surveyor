@@ -191,3 +191,50 @@ it('keeps the open member of a documented union', function () {
         }
     ')['details'])->toContain('code: int')->toContain('array<string, mixed>');
 });
+
+it('keeps the null that only one branch can give', function () {
+    expect(returnTypesOf('
+        public function ternary(string $a, ?string $b, bool $c) { return $c ? $a : $b; }
+        public function matched(int $a, ?int $b, bool $c) { return match (true) { $c => $a, default => $b }; }
+        public function returned(string $a, ?string $b, bool $c)
+        {
+            if ($c) {
+                return $a;
+            }
+
+            return $b;
+        }
+        public function never(string $a, string $b, bool $c) { return $c ? $a : $b; }
+        public function declared(string $a): ?string { return $a; }
+    '))->toBe([
+        'ternary' => '?string',
+        'matched' => '?int',
+        'returned' => '?string',
+        'never' => 'string',
+        'declared' => 'string',
+    ]);
+});
+
+it('tells a callback about every kind of item it may be called with', function () {
+    expect(returnTypesOf('
+        public function spread(?string $note, string $name)
+        {
+            return collect(["a" => ["note" => $note], "b" => ["note" => $name]])
+                ->map(fn (array $item) => [...$item, "seen" => $note === $name])
+                ->all();
+        }
+    '))->toBe(['spread' => 'array<string, {note: ?string, seen: bool}>']);
+});
+
+it('gives what a callback kept in an array returns when value() calls it', function () {
+    expect(returnTypesOf('
+        public function kept(?string $note, string $name)
+        {
+            return collect(["a" => ["note" => fn () => $note], "b" => ["note" => fn () => $name]])
+                ->map(fn (array $item) => value($item["note"]))
+                ->all();
+        }
+        public function direct(int $size) { return value(fn () => $size); }
+        public function plain(int $size) { return value($size); }
+    '))->toBe(['kept' => 'array<string, ?string>', 'direct' => 'int', 'plain' => 'int']);
+});
