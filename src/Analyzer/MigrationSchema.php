@@ -4,6 +4,8 @@ namespace Laravel\Surveyor\Analyzer;
 
 use Closure;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Database\Schema\Grammars\MariaDbGrammar;
+use Illuminate\Database\Schema\Grammars\MySqlGrammar;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Fluent;
 use Laravel\Surveyor\Debug\Debug;
@@ -1001,7 +1003,12 @@ class MigrationSchema
     protected function column(Fluent $column, string $connection): array
     {
         $grammar = DB::connection($connection)->getSchemaGrammar();
-        $type = (new ReflectionMethod($grammar, 'getType'))->invoke($grammar, $column);
+        $name = $column->get('type');
+
+        // For these, MySQL's and MariaDB's grammars ask the server its version, which needs a server.
+        $type = $grammar instanceof MySqlGrammar && (in_array($name, ['date', 'year', 'geometry'], true) || ($name === 'uuid' && $grammar instanceof MariaDbGrammar))
+            ? ($name === 'geometry' ? $column->get('subtype') ?? $name : $name)
+            : (new ReflectionMethod($grammar, 'getType'))->invoke($grammar, $column);
         $isGenerated = array_filter([$column->get('virtualAs'), $column->get('storedAs'), $column->get('virtualAsJson'), $column->get('storedAsJson')]) !== [];
 
         return [

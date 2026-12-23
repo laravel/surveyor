@@ -103,6 +103,14 @@ it('agrees with the database about every kind of column', function () {
     Schema::drop('ships');
 });
 
+it('reads every kind of column when the server is out of reach', function (string $driver) {
+    config(['database.connections.away' => ['driver' => $driver, 'host' => '127.0.0.1', 'port' => 1, 'database' => 'x', 'username' => 'x', 'password' => 'x']]);
+
+    migration('Schema::connection("away")->create("ships", function (Blueprint $table) { $table->id(); $table->date("built")->nullable(); $table->year("made"); $table->uuid("key"); $table->geometry("spot"); $table->dateTime("seen"); $table->time("at"); $table->json("meta"); $table->timestamps(); });');
+
+    expect(migrated('ships', 'away'))->toBe('id ?built made key spot seen at meta ?created_at ?updated_at');
+})->with(['mysql', 'mariadb', 'pgsql']);
+
 it('follows the changes made to a table', function (string $up, ?string $columns) {
     migration(SHIPS);
     migration($up);
