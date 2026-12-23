@@ -26,6 +26,8 @@ class ClassType extends AbstractType implements Contracts\Type
 
     public function setGenericTypes(array $genericTypes): self
     {
+        $genericTypes = array_map(fn ($type) => $type ?? Type::mixed(), $genericTypes);
+
         $this->genericTypes = $genericTypes;
 
         return $this;
