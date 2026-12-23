@@ -4,13 +4,18 @@ namespace Laravel\Surveyor\NodeResolvers\Expr;
 
 use Laravel\Surveyor\Analysis\Scope;
 use Laravel\Surveyor\NodeResolvers\AbstractResolver;
+use Laravel\Surveyor\NodeResolvers\Shared\RemembersClosures;
 use Laravel\Surveyor\Types\Type;
 use PhpParser\Node;
 
 class ArrowFunction extends AbstractResolver
 {
+    use RemembersClosures;
+
     public function resolve(Node\Expr\ArrowFunction $node)
     {
+        $this->rememberClosure($node);
+
         foreach ($node->params as $param) {
             $types = [];
 

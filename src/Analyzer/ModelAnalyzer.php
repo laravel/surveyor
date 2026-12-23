@@ -28,6 +28,7 @@ use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
 use Laravel\Surveyor\Types\StringType;
 use Laravel\Surveyor\Types\Type;
+use Laravel\Surveyor\Types\UnionType;
 use ReflectionClass;
 use ReflectionMethod;
 use Throwable;
@@ -74,6 +75,16 @@ class ModelAnalyzer
             $scope->state()->properties()->addManually($attribute['name'], $this->valueInPhp($attribute, $type), 0, 0, 0, 0);
         }
 
+        foreach ($this->relationCounts($model) as $name) {
+            // A count the model documents itself keeps that type.
+            if ($result->hasProperty($name)) {
+                continue;
+            }
+
+            $result->addProperty(new PropertyResult($name, Type::int(), modelAttribute: true));
+            $scope->state()->properties()->addManually($name, Type::int(), 0, 0, 0, 0);
+        }
+
         foreach ($info['relations'] as $relation) {
             $isCollection = in_array($relation['type'], [
                 'HasMany',
@@ -83,11 +94,11 @@ class ModelAnalyzer
                 'MorphedByMany',
             ]);
 
+            $related = $relation['type'] === 'MorphTo' ? $this->morphedModels($model, $relation['name']) : new ClassType($relation['related']);
+
             // A singular relation has nothing to return when the related
             // record is missing, whatever the foreign key says.
-            $type = $isCollection
-                ? Type::arrayShape(Type::int(), new ClassType($relation['related']))
-                : (new ClassType($relation['related']))->nullable();
+            $type = $isCollection ? Type::arrayShape(Type::int(), $related) : $related->nullable();
 
             $column = $result->property($relation['name']);
             $sharesName = $column !== null && $column->modelAttribute;
@@ -107,7 +118,7 @@ class ModelAnalyzer
 
             $relationType = new ClassType('Illuminate\\Database\\Eloquent\\Relations\\'.$relation['type']);
             $relationType->setGenericTypes([
-                'TRelatedModel' => new ClassType($relation['related']),
+                'TRelatedModel' => $related,
                 'TDeclaringModel' => new ClassType($model),
             ]);
 
@@ -119,6 +130,45 @@ class ModelAnalyzer
 
             $result->addMethod($methodResult);
         }
+    }
+
+    /**
+     * The columns that $withCount adds to every query, named the way the query
+     * builder names them.
+     *
+     * @return list<string>
+     */
+    protected function relationCounts(string $model): array
+    {
+        $counted = (new ReflectionClass($model))->getDefaultProperties()['withCount'] ?? [];
+
+        return array_map(function (string $relation) {
+            $segments = explode(' ', $relation);
+
+            return count($segments) === 3 && Str::lower($segments[1]) === 'as'
+                ? $segments[2]
+                : Str::snake(preg_replace('/[^[:alnum:][:space:]_]/u', '', "{$relation} count *"));
+        }, array_values(array_filter($counted, is_string(...))));
+    }
+
+    /**
+     * Any model can sit behind a morphTo(), and without a record to look at
+     * Laravel names the model itself. Only the docblock knows better.
+     */
+    protected function morphedModels(string $model, string $relation): TypeContract
+    {
+        $method = new ReflectionMethod($model, $relation);
+        $documented = $this->reflector->documentedReturnType($method);
+        $related = $documented instanceof ClassType ? array_values($documented->genericTypes())[0] ?? null : null;
+        $models = $related instanceof UnionType ? $related->types : [$related];
+
+        foreach ($models as $type) {
+            if (! $type instanceof ClassType || ! is_subclass_of($type->resolved(), Model::class)) {
+                return Type::mixed();
+            }
+        }
+
+        return $related;
     }
 
     /**
