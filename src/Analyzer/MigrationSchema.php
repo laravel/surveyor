@@ -47,6 +47,12 @@ class MigrationSchema
     /** @var array<string, Stmt\ClassMethod> */
     protected array $methods = [];
 
+    /** @var array<string, Expr> */
+    protected array $constants = [];
+
+    /** @var array<string, Expr|null> The migration's properties that nothing changes, and what they start as */
+    protected array $properties = [];
+
     /** @var array<string, true> */
     protected array $entered = [];
 
@@ -74,6 +80,47 @@ class MigrationSchema
 
             if ($expr instanceof Expr\Variable && is_string($expr->name) && array_key_exists($expr->name, $this->variables)) {
                 return $this->variables[$expr->name];
+            }
+
+            if ($expr instanceof Expr\ClassConstFetch
+                && $expr->class instanceof Node\Name
+                && in_array($expr->class->toLowerString(), ['self', 'static'], true)
+                && $expr->name instanceof Node\Identifier
+                && isset($this->constants[$expr->name->toString()])) {
+                return $this->literal($this->constants[$expr->name->toString()]);
+            }
+
+            if ($expr instanceof Expr\PropertyFetch
+                && $expr->var instanceof Expr\Variable
+                && $expr->var->name === 'this'
+                && $expr->name instanceof Node\Identifier
+                && array_key_exists($expr->name->toString(), $this->properties)) {
+                $default = $this->properties[$expr->name->toString()];
+
+                return $default === null ? null : $this->literal($default);
+            }
+
+            // Migrations run on the same config this does.
+            if ($expr instanceof Expr\FuncCall
+                && $expr->name instanceof Node\Name
+                && ! $expr->isFirstClassCallable()
+                && $expr->name->toLowerString() === 'config'
+                && $expr->getArgs() !== []
+                && $this->hasLiteralArguments($expr)
+                && is_string($key = $this->literal($expr->getArgs()[0]->value))) {
+                return config($key, isset($expr->getArgs()[1]) ? $this->literal($expr->getArgs()[1]->value) : null);
+            }
+
+            if ($this->isDriverName($expr)) {
+                return config("database.connections.{$this->connection}.driver") ?? throw new ConstExprEvaluationException('No such connection');
+            }
+
+            if ($expr instanceof Expr\FuncCall
+                && $expr->name instanceof Node\Name
+                && ! $expr->isFirstClassCallable()
+                && in_array($expr->name->toLowerString(), ['sprintf', 'implode', 'in_array', 'strtolower', 'array_keys', 'array_values', 'array_merge'], true)
+                && $this->hasLiteralArguments($expr)) {
+                return ($expr->name->toLowerString())(...array_map(fn (Node\Arg $argument) => $this->literal($argument->value), $expr->getArgs()));
             }
 
             throw new ConstExprEvaluationException('Only running this would tell');
@@ -121,13 +168,57 @@ class MigrationSchema
     }
 
     /**
+     * Where a connection's squashed migrations are, which Laravel loads before running the rest.
+     */
+    protected static function dumpOf(string $connection): ?string
+    {
+        foreach (['dump', 'sql'] as $extension) {
+            if (is_file($path = database_path("schema/{$connection}-schema.{$extension}"))) {
+                return $path;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array<string, true> The migrations it already holds
+     */
+    protected function readDump(string $connection, string $path): array
+    {
+        $sql = (string) file_get_contents($path);
+
+        foreach (SchemaSql::statements($sql) as $statement) {
+            if (! preg_match('/^create\s+(?:unlogged\s+)?table\b/i', $statement)) {
+                continue;
+            }
+
+            if ($table = SchemaSql::create($statement)) {
+                $this->tables[$connection][$table['name']] = ['columns' => $table['columns'], 'complete' => $table['complete']];
+            }
+        }
+
+        // These are rows of the migrations table, as an INSERT or, for Postgres, as tab-separated lines.
+        preg_match_all('/(?<=[\'\t])\d{4}_\d{2}_\d{2}_\d+_\w+(?=[\'\t])/', $sql, $names);
+
+        return array_fill_keys($names[0], true);
+    }
+
+    /**
      * @param  array<string, string>  $files
      */
     protected function readFiles(array $files): void
     {
         $parser = (new ParserFactory)->createForHostVersion();
+        $default = DB::getDefaultConnection();
+        $dump = static::dumpOf($default);
+        $squashed = $dump === null ? [] : $this->readDump($default, $dump);
 
         foreach ($files as $file) {
+            if (isset($squashed[basename($file, '.php')])) {
+                continue;
+            }
+
             try {
                 $ast = (new NodeTraverser(new NameResolver))->traverse($parser->parse((string) file_get_contents($file)) ?? []);
             } catch (Throwable $e) {
@@ -158,6 +249,15 @@ class MigrationSchema
         $this->entered = [];
         $this->variables = [];
         $this->methods = [];
+        $this->constants = [];
+
+        foreach ($class->getConstants() as $constants) {
+            foreach ($constants->consts as $constant) {
+                $this->constants[$constant->name->toString()] = $constant->value;
+            }
+        }
+
+        $this->properties = $this->constantProperties($class);
 
         foreach ($class->getMethods() as $method) {
             $this->methods[$method->name->toLowerString()] = $method;
@@ -167,23 +267,49 @@ class MigrationSchema
         $this->follow($this->methods['up']->stmts ?? [], isset($this->methods['shouldrun']));
     }
 
-    protected function connectionOf(Stmt\Class_ $class): ?string
+    /**
+     * @return array<string, Expr|null>
+     */
+    protected function constantProperties(Stmt\Class_ $class): array
     {
-        if ($class->getMethod('getConnection') !== null) {
-            return null;
-        }
+        // Every migration has this one from Laravel's own class.
+        $properties = ['connection' => null];
 
         foreach ($class->getProperties() as $property) {
             foreach ($property->props as $item) {
-                if ($item->name->toString() === 'connection' && $item->default !== null) {
-                    return $this->isLiteral($item->default)
-                        ? $this->literal($item->default) ?? DB::getDefaultConnection()
-                        : null;
+                if ($item->default !== null || $property->type === null) {
+                    $properties[$item->name->toString()] = $item->default;
                 }
             }
         }
 
-        return DB::getDefaultConnection();
+        $assigned = $this->finder->find($class->stmts, fn (Node $node) => $node instanceof Expr\Assign || $node instanceof Expr\AssignOp || $node instanceof Expr\AssignRef);
+
+        /** @var Expr\Assign|Expr\AssignOp|Expr\AssignRef $assign */
+        foreach ($assigned as $assign) {
+            foreach ($this->finder->findInstanceOf([$assign->var], Expr\PropertyFetch::class) as $fetch) {
+                if ($fetch->name instanceof Node\Identifier) {
+                    unset($properties[$fetch->name->toString()]);
+                }
+            }
+        }
+
+        return $properties;
+    }
+
+    protected function connectionOf(Stmt\Class_ $class): ?string
+    {
+        $method = $class->getMethod('getConnection');
+
+        if ($method === null) {
+            $connection = new Expr\PropertyFetch(new Expr\Variable('this'), 'connection');
+        } elseif (count($method->stmts ?? []) === 1 && $method->stmts[0] instanceof Stmt\Return_ && $method->stmts[0]->expr !== null) {
+            $connection = $method->stmts[0]->expr;
+        } else {
+            return null;
+        }
+
+        return $this->isLiteral($connection) ? $this->literal($connection) ?? DB::getDefaultConnection() : null;
     }
 
     /**
@@ -204,8 +330,24 @@ class MigrationSchema
                 continue;
             }
 
-            if (! $doubtful && $statement instanceof Stmt\Expression && ($sql = $this->rawStatement($statement->expr)) !== null) {
-                $this->applySql($this->argument($sql, 0), $this->connection, false);
+            if ($statement instanceof Stmt\Expression && ($sql = $this->rawStatement($statement->expr)) !== null) {
+                $this->applySql($this->argument($sql, 0), $this->connection, $doubtful);
+
+                continue;
+            }
+
+            if ($this->remembers($statement)) {
+                continue;
+            }
+
+            if (! $doubtful && $this->followOwnMethod($statement)) {
+                continue;
+            }
+
+            if ($statement instanceof Stmt\TryCatch && $this->rethrows($statement)) {
+                if ($this->follow([...$statement->stmts, ...($statement->finally->stmts ?? [])], $doubtful)) {
+                    return true;
+                }
 
                 continue;
             }
@@ -239,6 +381,128 @@ class MigrationSchema
         }
 
         return false;
+    }
+
+    /**
+     * Keeps what a variable is set to, for as long as that is spelled out.
+     */
+    protected function remembers(Stmt $statement): bool
+    {
+        $assign = $statement instanceof Stmt\Expression ? $statement->expr : null;
+
+        if (! $assign instanceof Expr\Assign || ! $assign->var instanceof Expr\Variable || ! is_string($assign->var->name) || ! $this->isLiteral($assign->expr)) {
+            $this->forgetVariablesSetIn($statement);
+
+            return false;
+        }
+
+        $this->variables[$assign->var->name] = $this->literal($assign->expr);
+
+        return true;
+    }
+
+    protected function forgetVariablesSetIn(Stmt $statement): void
+    {
+        $assigns = $this->finder->find([$statement], fn (Node $node) => $node instanceof Expr\Assign || $node instanceof Expr\AssignOp || $node instanceof Expr\AssignRef);
+
+        /** @var Expr\Assign|Expr\AssignOp|Expr\AssignRef $assign */
+        foreach ($assigns as $assign) {
+            foreach ($this->finder->findInstanceOf([$assign->var], Expr\Variable::class) as $variable) {
+                if (is_string($variable->name)) {
+                    unset($this->variables[$variable->name]);
+                }
+            }
+        }
+    }
+
+    /**
+     * Follows $this->addColumns('ships') into the migration's own method.
+     */
+    protected function followOwnMethod(Stmt $statement): bool
+    {
+        $call = $statement instanceof Stmt\Expression ? $statement->expr : null;
+        $method = $call instanceof Expr\MethodCall || $call instanceof Expr\StaticCall ? $this->ownMethod($call) : null;
+
+        return $method !== null && $this->enter($method, $call, function () use ($method) {
+            $this->follow($method->stmts ?? [], false);
+
+            return true;
+        });
+    }
+
+    protected function ownMethod(Expr\MethodCall|Expr\StaticCall $call): ?Stmt\ClassMethod
+    {
+        $isOwn = $call instanceof Expr\MethodCall
+            ? $call->var instanceof Expr\Variable && $call->var->name === 'this'
+            : $call->class instanceof Node\Name && in_array($call->class->toLowerString(), ['self', 'static'], true);
+
+        $name = $this->nameOf($call);
+        $method = $this->methods[$name] ?? null;
+
+        if (! $isOwn || $method === null || isset($this->entered[$name]) || $call->isFirstClassCallable()) {
+            return null;
+        }
+
+        foreach ($method->params as $parameter) {
+            if ($parameter->variadic || ! $parameter->var instanceof Expr\Variable || ! is_string($parameter->var->name)) {
+                return null;
+            }
+        }
+
+        foreach ($call->getArgs() as $argument) {
+            if ($argument->unpack || $argument->name !== null) {
+                return null;
+            }
+        }
+
+        return $method;
+    }
+
+    /**
+     * @template TResult
+     *
+     * @param  Closure(): TResult  $callback
+     * @return TResult
+     */
+    protected function enter(Stmt\ClassMethod $method, Expr\MethodCall|Expr\StaticCall $call, Closure $callback): mixed
+    {
+        $variables = [];
+
+        foreach ($method->params as $index => $parameter) {
+            $value = $call->getArgs()[$index]->value ?? $parameter->default;
+
+            if ($value !== null && $parameter->var instanceof Expr\Variable && is_string($parameter->var->name) && $this->isLiteral($value)) {
+                $variables[$parameter->var->name] = $this->literal($value);
+            }
+        }
+
+        $name = $method->name->toLowerString();
+        $before = $this->variables;
+        $this->variables = $variables;
+        $this->entered[$name] = true;
+
+        try {
+            return $callback();
+        } finally {
+            $this->variables = $before;
+            unset($this->entered[$name]);
+        }
+    }
+
+    /**
+     * Whether a migration that fails in this try fails as a whole.
+     */
+    protected function rethrows(Stmt\TryCatch $statement): bool
+    {
+        foreach ($statement->catches as $catch) {
+            $last = $catch->stmts === [] ? null : $catch->stmts[array_key_last($catch->stmts)];
+
+            if ($this->mayReturn($catch) || ! $last instanceof Stmt\Expression || ! $last->expr instanceof Expr\Throw_) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     protected function rawStatement(Expr $expr): ?Expr\StaticCall
@@ -369,6 +633,17 @@ class MigrationSchema
             return $holds === null ? null : ! $holds;
         }
 
+        if ($condition instanceof Expr\BinaryOp\BooleanAnd || $condition instanceof Expr\BinaryOp\BooleanOr) {
+            $settles = $condition instanceof Expr\BinaryOp\BooleanOr;
+            $sides = [$this->holds($condition->left), $this->holds($condition->right)];
+
+            return in_array($settles, $sides, true) ? $settles : (in_array(null, $sides, true) ? null : ! $settles);
+        }
+
+        if ($this->isLiteral($condition)) {
+            return (bool) $this->literal($condition);
+        }
+
         $call = $this->schemaCall($condition);
         $connection = $call === null ? null : $this->connectionFor($call);
 
@@ -395,6 +670,23 @@ class MigrationSchema
     }
 
     /**
+     * DB::getDriverName(), or the same asked of the connection behind Schema or DB.
+     */
+    protected function isDriverName(Expr $expr): bool
+    {
+        if ($this->connection === null || ! ($expr instanceof Expr\StaticCall || $expr instanceof Expr\MethodCall) || $this->nameOf($expr) !== 'getdrivername') {
+            return false;
+        }
+
+        $on = $expr instanceof Expr\MethodCall ? $expr->var : $expr;
+
+        return $on instanceof Expr\StaticCall
+            && ($this->isFacade($on->class, 'DB') || $this->isFacade($on->class, 'Schema'))
+            && $on->getArgs() === []
+            && $this->connection === DB::getDefaultConnection();
+    }
+
+    /**
      * What each turn of a loop over a spelled-out list sets.
      *
      * @return list<array<string, mixed>>|null
@@ -411,22 +703,44 @@ class MigrationSchema
         $key = $statement->keyVar instanceof Expr\Variable ? $statement->keyVar->name : null;
         $list = $this->literal($statement->expr);
 
-        if (! is_string($value) || ($statement->keyVar !== null && ! is_string($key)) || ! is_array($list)) {
+        if ((! is_string($value) && ! $statement->valueVar instanceof Expr\List_ && ! $statement->valueVar instanceof Expr\Array_) || ($statement->keyVar !== null && ! is_string($key)) || ! is_array($list)) {
             return null;
         }
+
+        $names = $statement->keyVar === null ? [] : [$key];
+        $slots = [];
+
+        // foreach ([...] as $name => [$columns, $where])
+        if ($statement->valueVar instanceof Expr\List_ || $statement->valueVar instanceof Expr\Array_) {
+            foreach ($statement->valueVar->items as $index => $item) {
+                if ($item === null || $item->byRef || ! $item->value instanceof Expr\Variable || ! is_string($item->value->name) || ($item->key !== null && ! $this->isLiteral($item->key))) {
+                    return null;
+                }
+
+                $slots[$item->value->name] = $item->key === null ? $index : $this->literal($item->key);
+            }
+
+            foreach ($list as $item) {
+                if (! is_array($item) || array_diff($slots, array_keys($item)) !== []) {
+                    return null;
+                }
+            }
+        }
+
+        array_push($names, ...($slots === [] ? [$value] : array_keys($slots)));
 
         $breaks = $this->finder->findFirst($statement->stmts, fn (Node $node) => $node instanceof Stmt\Break_
             || $node instanceof Stmt\Continue_
             || (($node instanceof Expr\Assign || $node instanceof Expr\AssignOp || $node instanceof Expr\AssignRef)
                 && $node->var instanceof Expr\Variable
-                && in_array($node->var->name, [$value, $key], true)));
+                && in_array($node->var->name, $names, true)));
 
         if ($breaks !== null) {
             return null;
         }
 
         return array_map(
-            fn ($name, $item) => [$value => $item, ...($key === null ? [] : [$key => $name])],
+            fn ($name, $item) => [...($slots === [] ? [$value => $item] : array_map(fn ($slot) => $item[$slot], $slots)), ...($key === null ? [] : [$key => $name])],
             array_keys($list),
             $list,
         );
@@ -568,7 +882,7 @@ class MigrationSchema
         return false;
     }
 
-    protected function mayReturn(Stmt $statement): bool
+    protected function mayReturn(Node $statement): bool
     {
         $visitor = new class extends NodeVisitorAbstract
         {
@@ -612,6 +926,7 @@ class MigrationSchema
             'table' => $this->change($call, $connection, $table, $doubtful),
             'drop', 'dropifexists' => $table === null ? $this->forgetAll($connection) : $this->forget($connection, $table),
             'rename' => $this->rename($call, $connection, $table, $doubtful),
+            'dropcolumns' => $this->dropColumns($call, $connection, $table, $doubtful),
             default => $table === null ? $this->forgetAll($connection) : $this->doubt($connection, $table, $call),
         };
     }
@@ -665,6 +980,19 @@ class MigrationSchema
         $this->move($connection, $from, $to, $doubtful);
     }
 
+    protected function dropColumns(Expr\StaticCall|Expr\MethodCall $call, ?string $connection, ?string $table, bool $doubtful): void
+    {
+        if ($table === null || $connection === null || $doubtful || ! $this->hasLiteralArguments($call) || ! isset($this->tables[$connection][$table])) {
+            $table === null ? $this->forgetAll($connection) : $this->doubt($connection, $table, $call);
+
+            return;
+        }
+
+        [, $columns] = array_map(fn (Node\Arg $argument) => $this->literal($argument->value), $call->getArgs());
+
+        $this->tables[$connection][$table]['columns'] = array_diff_key($this->tables[$connection][$table]['columns'], array_flip((array) $columns));
+    }
+
     protected function move(?string $connection, string $from, string $to, bool $doubtful = false): void
     {
         $moved = $connection === null || $doubtful ? null : $this->tables[$connection][$from] ?? null;
@@ -677,9 +1005,6 @@ class MigrationSchema
         }
     }
 
-    /**
-     * Raw SQL is not read, beyond finding out which tables and columns it names.
-     */
     protected function applySql(?Expr $expr, ?string $connection, bool $doubtful): void
     {
         $sql = $expr === null ? null : $this->sql($expr);
@@ -690,70 +1015,148 @@ class MigrationSchema
             return;
         }
 
-        if (! preg_match_all('/\b(alter|create|drop|rename)\s+(?:\w+\s+)*?table\b/i', $sql, $changes)) {
-            // What is changed may itself be the part that is filled in.
-            if (preg_match('/^\s*\?|\b(alter|create|drop|rename)\s+\?/i', $sql)) {
-                $this->forgetAll($connection);
+        foreach (SchemaSql::statements($sql) as $statement) {
+            $this->applySqlStatement($statement, $connection, $doubtful);
+        }
+    }
+
+    protected function applySqlStatement(string $sql, ?string $connection, bool $doubtful): void
+    {
+        // Indexes, triggers and the like, and anything that only touches rows.
+        if (preg_match('/^(select|with|insert|update|delete|truncate|analyze|vacuum|reindex|comment|grant|revoke|set|lock|begin|commit)\b/i', $sql)
+            || preg_match('/^(create|alter|drop)\s+(or\s+replace\s+)?((unique|fulltext|spatial|constraint)\s+)?(index|trigger|function|procedure|extension|view|materialized\s+view|sequence|policy|role|user)\b/i', $sql)) {
+            return;
+        }
+
+        if ($alter = SchemaSql::alter($sql)) {
+            foreach ($alter['clauses'] as $clause) {
+                $this->applySqlChange($clause, $connection, $alter['table'], $doubtful);
             }
 
             return;
         }
 
-        preg_match_all('/\btable\s+(?:if\s+(?:not\s+)?exists\s+)?(?:only\s+)?((?:[`"\[]?\w+[`"\]]?\.)*[`"\[]?\w+[`"\]]?)(?![\w?])/i', $sql, $named);
+        if (preg_match('/^create\s+(?:\w+\s+)*?table\b/i', $sql)) {
+            $created = SchemaSql::create($sql);
 
-        if (count($named[1]) !== count($changes[0])) {
+            if ($created === null) {
+                $this->forgetNamed($sql, $connection);
+            } elseif ($connection === null || $doubtful || isset($this->tables[$connection][$created['name']])) {
+                $this->forget($connection, $created['name']);
+            } else {
+                $this->tables[$connection][$created['name']] = ['columns' => $created['columns'], 'complete' => $created['complete']];
+            }
+
+            return;
+        }
+
+        if (preg_match('/\b(alter|create|drop|rename)\s+(?:\w+\s+)*?table\b|^\s*\?|\b(alter|create|drop|rename)\s+\?/i', $sql)) {
+            $this->forgetNamed($sql, $connection);
+        }
+    }
+
+    /**
+     * Forgets the tables a statement names, or all of them when it names one only in code.
+     */
+    protected function forgetNamed(string $sql, ?string $connection): void
+    {
+        $changes = preg_match_all('/\b(?:alter|create|drop|rename)\s+(?:\w+\s+)*?table\b/i', $sql);
+        $found = preg_match_all('/\btable\s+(?:if\s+(?:not\s+)?exists\s+)?(?:only\s+)?((?:[`"\[]?\w+[`"\]]?\.)*[`"\[]?\w+[`"\]]?)(?![\w?])((?:\s*,\s*[\w.`"\[\]]+)*)/i', $sql, $named);
+
+        if ($changes === 0 || $found !== $changes) {
             $this->forgetAll($connection);
 
             return;
         }
 
-        if (count($named[1]) === 1 && $this->applySimpleAlter($sql, $connection, $doubtful)) {
-            return;
+        foreach ($named[1] as $index => $name) {
+            foreach (array_filter([$name, ...preg_split('/\s*,\s*/', $named[2][$index]) ?: []]) as $table) {
+                $this->forget($connection, SchemaSql::name($table));
+            }
         }
 
-        foreach ($named[1] as $index => $name) {
-            $table = trim((string) preg_replace('/^.*\./', '', $name), '`"[]');
-            $isAlter = strtolower($changes[1][$index]) === 'alter';
-
-            if (! $isAlter || str_contains($sql, '?') || preg_match('/\brename\s+(to|as)\b/i', $sql)) {
-                $this->forget($connection, $table);
-
-                continue;
+        // RENAME TABLE a TO b
+        if (preg_match_all('/\bto\s+([\w.`"\[\]]+)/i', $sql, $renamed)) {
+            foreach ($renamed[1] as $table) {
+                $this->forget($connection, SchemaSql::name($table));
             }
-
-            preg_match_all('/\w+/', $sql, $words);
-            $this->unsettle($connection, $table, $words[0]);
         }
     }
 
     /**
-     * The two kinds of raw change that say plainly what they do to the columns:
-     * those to constraints, which is nothing, and those that only drop some.
+     * One change of an ALTER TABLE.
      */
-    protected function applySimpleAlter(string $sql, ?string $connection, bool $doubtful): bool
+    protected function applySqlChange(string $change, ?string $connection, string $table, bool $doubtful): void
     {
-        if ($connection === null || ! preg_match('/^\s*alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?[`"]?(\w+)[`"]?\s+(.*?);?\s*$/is', $sql, $parts)) {
-            return false;
+        $plain = SchemaSql::withoutQuoted($change);
+
+        if (preg_match('/^((add|drop|validate|alter|rename)\s+(constraint|index|key|unique|primary\s+key|foreign\s+key|check|fulltext|spatial)|(enable|disable|force|no\s+force)\s|set\s*(\s|$)|reset\s*(\s|$)|owner\s+to|(engine|algorithm|lock|auto_increment|comment|row_format)\s*=?|convert\s+to|cluster\s+on|replica\s+identity)/i', $plain)) {
+            return;
         }
 
-        [, $table, $change] = $parts;
+        if (preg_match('/^rename\s+(?:to|as)\s+(\S+)$/i', $change, $to)) {
+            $this->move($connection, $table, SchemaSql::name($to[1]), $doubtful || str_contains($to[1], '?'));
 
-        if (preg_match('/^(add|drop|validate)\s+constraint\b/i', $change)) {
-            // A second clause could be about a column.
-            return ! preg_match('/[,;]\s*(add|drop|alter|modify|change|rename)\b/i', $change);
+            return;
         }
 
-        if ($doubtful || ! preg_match('/^drop\s+column\s+[`"]?\w+[`"]?(\s*,\s*(drop\s+column\s+[`"]?\w+[`"]?|(algorithm|lock)\s*=\s*\w+))*$/i', $change)) {
-            return false;
+        $known = $connection === null ? null : $this->tables[$connection][$table] ?? null;
+
+        if ($doubtful || $known === null || null === $columns = $this->changedColumns($known['columns'], $change)) {
+            if (str_contains($plain, '?')) {
+                $this->forget($connection, $table);
+            } else {
+                preg_match_all('/\w+/', $change, $words);
+                $this->unsettle($connection, $table, $words[0]);
+            }
+
+            return;
         }
 
-        preg_match_all('/drop\s+column\s+[`"]?(\w+)/i', $change, $dropped);
+        $this->tables[$connection][$table]['columns'] = $columns;
+    }
 
-        foreach ($dropped[1] as $column) {
-            unset($this->tables[$connection][$table]['columns'][$column]);
+    /**
+     * @param  array<string, Column>  $columns
+     * @return array<string, Column>|null Null when the change can't be followed
+     */
+    protected function changedColumns(array $columns, string $change): ?array
+    {
+        if (preg_match('/^drop\s+(?:column\s+)?(?:if\s+exists\s+)?[`"]?(\w+)[`"]?(?:\s+(?:cascade|restrict))?$/i', $change, $parts)) {
+            return array_diff_key($columns, [$parts[1] => true]);
         }
 
-        return true;
+        if (preg_match('/^rename\s+(?:column\s+)?[`"]?(\w+)[`"]?\s+to\s+[`"]?(\w+)[`"]?$/i', $change, $parts) && isset($columns[$parts[1]])) {
+            $renamed = [...$columns[$parts[1]], 'name' => $parts[2]];
+
+            return [...array_diff_key($columns, [$parts[1] => true]), $parts[2] => $renamed];
+        }
+
+        if (preg_match('/^(?:add\s+(?:column\s+)?(?:(if\s+not\s+exists)\s+)?|modify\s+(?:column\s+)?|change\s+(?:column\s+)?[`"]?(\w+)[`"]?\s+)(?!\()(.+)$/is', $change, $parts)) {
+            $column = SchemaSql::column($parts[3]);
+
+            if ($column === null || ($parts[1] !== '' && isset($columns[$column['name']]))) {
+                return $column === null ? null : $columns;
+            }
+
+            return [...array_diff_key($columns, [$parts[2] => true]), $column['name'] => $column];
+        }
+
+        if (! preg_match('/^alter\s+(?:column\s+)?[`"]?(\w+)[`"]?\s+(.+)$/is', $change, $parts) || ! isset($columns[$parts[1]])) {
+            return null;
+        }
+
+        [, $name, $action] = $parts;
+
+        if (preg_match('/^(set|drop)\s+not\s+null$/i', $action, $not)) {
+            $columns[$name]['nullable'] = strtolower($not[1]) === 'drop';
+        } elseif (preg_match('/^(?:set\s+data\s+)?type\s+([^?]+?)(?:\s+(?:using|collate)\s.*)?$/is', $action, $type)) {
+            $columns[$name]['type'] = SchemaSql::type($type[1]);
+        } elseif (! preg_match('/^((set|drop)\s+(default|identity|statistics|storage)\b|add\s+generated\b)/i', $action)) {
+            return null;
+        }
+
+        return $columns;
     }
 
     /**
@@ -767,12 +1170,36 @@ class MigrationSchema
 
         if ($expr instanceof Node\Scalar\InterpolatedString) {
             return implode('', array_map(
-                fn (Node $part) => $part instanceof Node\InterpolatedStringPart ? $part->value : '?',
+                fn (Node $part) => $part instanceof Node\InterpolatedStringPart ? $part->value : ($part instanceof Expr ? $this->sql($part) : null) ?? '?',
                 $expr->parts,
             ));
         }
 
-        return $expr instanceof Node\Scalar\String_ ? $expr->value : null;
+        if ($this->isLiteral($expr)) {
+            return is_string($value = $this->literal($expr)) ? $value : null;
+        }
+
+        if (($expr instanceof Expr\MethodCall || $expr instanceof Expr\StaticCall) && $method = $this->ownMethod($expr)) {
+            $statement = count($method->stmts ?? []) === 1 ? $method->stmts[0] : null;
+
+            return $statement instanceof Stmt\Return_ && $statement->expr !== null
+                ? $this->enter($method, $expr, fn () => $this->sql($statement->expr))
+                : null;
+        }
+
+        if ($expr instanceof Expr\FuncCall && $expr->name instanceof Node\Name && $expr->name->toLowerString() === 'sprintf' && ! $expr->isFirstClassCallable()) {
+            $arguments = array_map(fn (Node\Arg $argument) => $argument->unpack ? null : $this->sql($argument->value), $expr->getArgs());
+            $format = array_shift($arguments);
+
+            // Only plain placeholders are filled in, each by the argument in its place.
+            return $format === null || preg_match('/%(?![sd%])/', $format)
+                ? null
+                : preg_replace_callback('/%([sd%])/', function (array $match) use (&$arguments) {
+                    return $match[1] === '%' ? '%' : (array_shift($arguments) ?? '?');
+                }, $format);
+        }
+
+        return null;
     }
 
     /**
@@ -810,12 +1237,23 @@ class MigrationSchema
      */
     protected function replayStatements(Blueprint $blueprint, array $statements, string $parameter, string $connection, ?string $table, bool $isNew): ?string
     {
-        foreach ($statements as $statement) {
+        foreach ($statements as $index => $statement) {
             if ($table === null) {
                 return null;
             }
 
             if ($this->isHarmless($statement, $parameter)) {
+                continue;
+            }
+
+            if ($this->allHarmless(array_slice($statements, $index), $parameter)) {
+                break;
+            }
+
+            // Another table changed from inside this one's closure.
+            if ($statement instanceof Stmt\Expression && $other = $this->schemaCall($statement->expr)) {
+                $this->apply($other, $this->connectionFor($other), false);
+
                 continue;
             }
 
@@ -848,6 +1286,8 @@ class MigrationSchema
                     array_slice($blueprint->getColumns(), $columns),
                 );
             } catch (Throwable) {
+                $this->suspect($statement);
+
                 // On a new table a helper has only just added what it could change.
                 $this->doubt($connection, $table, $statement, $isNew ? null : $parameter);
 
@@ -889,6 +1329,26 @@ class MigrationSchema
         $inner = $closure?->getParams()[0]->var ?? null;
 
         return $inner instanceof Expr\Variable && $inner->name === $parameter ? $this->statementsOf($closure) : null;
+    }
+
+    /**
+     * Whether nothing here changes a column, whichever way its conditions go.
+     *
+     * @param  array<Stmt>  $statements
+     */
+    protected function allHarmless(array $statements, string $parameter): bool
+    {
+        foreach ($statements as $statement) {
+            $harmless = $statement instanceof Stmt\If_
+                ? collect([$statement, ...$statement->elseifs, $statement->else])->filter()->every(fn (Node $branch) => $this->allHarmless($branch->stmts, $parameter))
+                : $this->isHarmless($statement, $parameter) || ($statement instanceof Stmt\Return_ && $statement->expr === null);
+
+            if (! $harmless) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -1071,7 +1531,7 @@ class MigrationSchema
             $parameter = $closure?->getParams()[0]->var->name ?? null;
             $statements = $this->statementsOf($closure);
 
-            if (is_string($parameter) && $statements === array_filter($statements, fn (Stmt $statement) => $this->isHarmless($statement, $parameter))) {
+            if (is_string($parameter) && $this->allHarmless($statements, $parameter)) {
                 return;
             }
         }
@@ -1145,7 +1605,7 @@ class MigrationSchema
         return $column !== null && $this->isLiteral($column);
     }
 
-    protected function hasLiteralArguments(Expr\StaticCall|Expr\MethodCall $call): bool
+    protected function hasLiteralArguments(Expr\StaticCall|Expr\MethodCall|Expr\FuncCall $call): bool
     {
         foreach ($call->getArgs() as $argument) {
             if ($argument->unpack || ! $this->isLiteral($argument->value)) {
