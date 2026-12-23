@@ -525,6 +525,10 @@ class Reflector
                 return [$relation];
             }
 
+            if ($method === 'cases' && $reflection->isEnum()) {
+                return [Type::arrayShape(Type::int(), new ClassType($reflection->getName()))];
+            }
+
             if ($parentType = $this->genericParentDeclaring($class, $reflection, $method)) {
                 return $this->methodReturnType($parentType, $method, $node);
             }

@@ -2,6 +2,7 @@
 
 namespace Laravel\Surveyor\Analyzer;
 
+use Laravel\Surveyor\Analysis\EntityType;
 use Laravel\Surveyor\Analysis\Scope;
 use Laravel\Surveyor\Analyzed\ClassLikeResult;
 use Laravel\Surveyor\Analyzed\MethodResult;
@@ -42,12 +43,14 @@ class Surface
         } elseif ($result instanceof ClassLikeResult) {
             $lines = [...$lines, ...static::classLines($result), 'docblocks '.static::docBlocksHash($scope->fullPath())];
         } else {
-            // Some files record nothing observable. An enum is the common case:
-            // its cases are never analyzed, dependents read them off PHP's own
-            // reflection, and two enums in one namespace look identical here.
             // With no surface to compare, the bytes stand in for one, so any
             // edit to such a file counts as a change to its surface.
             $lines[] = 'no result, bytes '.static::fileHash($scope->fullPath());
+        }
+
+        if ($result instanceof ClassLikeResult && $result->entityType() === EntityType::ENUM_TYPE) {
+            // Dependents read an enum's cases off PHP's own reflection, so they show up in no line above.
+            $lines[] = 'enum, bytes '.static::fileHash($scope->fullPath());
         }
 
         // Methods and properties are keyed by name, so sorting keeps the hash
