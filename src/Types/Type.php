@@ -214,7 +214,9 @@ class Type
     public static function ofValue(mixed $value): Contracts\Type
     {
         if (is_string($value)) {
-            return Util::isClassOrInterface($value) ? (new ClassType($value))->asClassString() : new StringType($value);
+            $type = self::string($value);
+
+            return $type instanceof ClassType ? $type->asClassString() : $type;
         }
 
         if (is_array($value) && $value !== []) {

@@ -4,6 +4,7 @@ use App\Models\User;
 use Laravel\Surveyor\Analyzer\AnalyzedCache;
 use Laravel\Surveyor\Analyzer\Analyzer;
 use Laravel\Surveyor\Types\ClassType;
+use Laravel\Surveyor\Types\StringType;
 use Laravel\Surveyor\Types\Type;
 
 uses()->group('integration');
@@ -101,4 +102,15 @@ class FieldFixture implements KindsFixture
 
     expect($types['test'])->toBe('{kind: string, inherited: string, kinds: {0: string, 1: string}, owners: {user: User}, fallback: string, case: string}')
         ->and(Type::ofValue(['user' => User::class])->value['user']->isClassString())->toBeTrue();
+});
+
+it('reads a constant that names a class PHP cannot load as a string', function () {
+    $loader = fn (string $class) => $class === 'App\Constants\Unloadable' ? throw new Error('missing parent') : null;
+    spl_autoload_register($loader);
+
+    try {
+        expect(Type::ofValue('App\Constants\Unloadable'))->toBeInstanceOf(StringType::class);
+    } finally {
+        spl_autoload_unregister($loader);
+    }
 });
