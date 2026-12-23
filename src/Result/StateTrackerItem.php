@@ -26,6 +26,8 @@ class StateTrackerItem
     /** @var array<string, TypeContract> */
     protected array $narrowed = [];
 
+    protected bool $narrowingEnds = false;
+
     public function add(string $name, TypeContract $type, NodeAbstract $node, bool $fromDocBlock = false): VariableState
     {
         $variableState = VariableState::fromNode($type, $node, $fromDocBlock);
@@ -89,7 +91,28 @@ class StateTrackerItem
             $newType = Type::from($type);
         }
 
+        if ($this->narrowingEnds) {
+            $this->narrowed[$name] = $newType;
+
+            return;
+        }
+
         $this->add($name, $newType, $node);
+    }
+
+    /**
+     * What the condition of a ternary or a match arm proves holds for that branch alone.
+     */
+    public function narrowOnlyWithin(callable $read): mixed
+    {
+        $before = [$this->narrowed, $this->narrowingEnds];
+        $this->narrowingEnds = true;
+
+        try {
+            return $read();
+        } finally {
+            [$this->narrowed, $this->narrowingEnds] = $before;
+        }
     }
 
     public function unset(string $name, NodeAbstract $node): void

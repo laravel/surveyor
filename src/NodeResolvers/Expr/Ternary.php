@@ -19,36 +19,41 @@ class Ternary extends AbstractResolver
             return Type::either($this->truthy($this->from($node->cond)), $this->from($node->else) ?? Type::mixed());
         }
 
-        $this->scope->startConditionAnalysis();
-        $result = $this->from($node->cond);
-        $this->scope->endConditionAnalysis();
+        $state = $this->scope->state();
+        $otherwise = fn () => $this->from($node->else);
 
-        if (! $result instanceof Condition) {
-            return Type::either($this->from($node->if) ?? Type::mixed(), $this->from($node->else) ?? Type::mixed());
-        }
+        $ifType = $state->narrowOnlyWithin(function () use ($node, $state, &$otherwise) {
+            $this->scope->startConditionAnalysis();
+            $result = $this->from($node->cond);
+            $this->scope->endConditionAnalysis();
 
-        if (! $result->hasConditions()) {
-            // Probably checking a variable for truthiness
-            $result->whenTrue(fn (Condition $condition, TypeContract $type) => $condition->type = $this->truthy($type) ?? Type::mixed());
-        }
+            if (! $result instanceof Condition) {
+                return $this->from($node->if);
+            }
 
-        // Narrow independent copies so neither branch changes the original type.
-        $ifCondition = clone $result;
-        $ifCondition->type = clone $result->type;
+            if (! $result->hasConditions()) {
+                // Probably checking a variable for truthiness
+                $result->whenTrue(fn (Condition $condition, TypeContract $type) => $condition->type = $this->truthy($type) ?? Type::mixed());
+            }
 
-        $elseCondition = clone $result;
-        $elseCondition->type = clone $result->type;
+            // Narrow independent copies so neither branch changes the original type.
+            $ifCondition = clone $result;
+            $ifCondition->type = clone $result->type;
 
-        // These are the narrowed types of the value the condition tests, not
-        // the types of the branches. Record them so each branch resolves
-        // against what the condition proved, then take the branches' own types.
-        $if = $ifCondition->apply();
-        $else = $elseCondition->toggle()->apply();
+            $elseCondition = clone $result;
+            $elseCondition->type = clone $result->type;
 
-        $ifType = $this->scope->state()->whileNarrowed($result->node, $if, fn () => $this->from($node->if));
-        $elseType = $this->scope->state()->whileNarrowed($result->node, $else, fn () => $this->from($node->else));
+            // These are the narrowed types of the value the condition tests, not
+            // the types of the branches. Record them so each branch resolves
+            // against what the condition proved, then take the branches' own types.
+            $if = $ifCondition->apply();
+            $else = $elseCondition->toggle()->apply();
+            $otherwise = fn () => $state->whileNarrowed($result->node, $else, fn () => $this->from($node->else));
 
-        return Type::either($ifType ?? Type::mixed(), $elseType ?? Type::mixed());
+            return $state->whileNarrowed($result->node, $if, fn () => $this->from($node->if));
+        });
+
+        return Type::either($ifType ?? Type::mixed(), $otherwise() ?? Type::mixed());
     }
 
     protected function truthy(mixed $type): ?TypeContract
