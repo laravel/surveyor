@@ -4,6 +4,7 @@ use App\Models\User;
 use Laravel\Surveyor\Analyzer\AnalyzedCache;
 use Laravel\Surveyor\Analyzer\Analyzer;
 use Laravel\Surveyor\Types\ClassType;
+use Laravel\Surveyor\Types\Type;
 
 uses()->group('integration');
 
@@ -69,4 +70,35 @@ class CatalogFixture
 
     expect(returnTypesOf('public function tags() { return CatalogFixture::other(); }', 'use App\Constants\CatalogFixture;'))
         ->toBe(['tags' => '{tags: array<int, string>}']);
+});
+
+it('reads the value of a constant as data, even when it spells a type or a class', function () {
+    require_once createPhpFixture('namespace App\Constants;
+
+interface KindsFixture { public const DEFAULT_KIND = "bool"; }
+
+enum KindFixture: string { case Number = "int"; }
+
+class FieldFixture implements KindsFixture
+{
+    public const KIND = "int";
+    public const KINDS = ["int", "array"];
+    public const OWNERS = ["user" => \App\Models\User::class];
+    public static $fallback = "string";
+}');
+
+    $types = returnTypesOf('public function test()
+    {
+        return [
+            "kind" => FieldFixture::KIND,
+            "inherited" => FieldFixture::DEFAULT_KIND,
+            "kinds" => FieldFixture::KINDS,
+            "owners" => FieldFixture::OWNERS,
+            "fallback" => FieldFixture::$fallback,
+            "case" => KindFixture::Number->value,
+        ];
+    }', 'use App\Constants\FieldFixture; use App\Constants\KindFixture;');
+
+    expect($types['test'])->toBe('{kind: string, inherited: string, kinds: {0: string, 1: string}, owners: {user: User}, fallback: string, case: string}')
+        ->and(Type::ofValue(['user' => User::class])->value['user']->isClassString())->toBeTrue();
 });
