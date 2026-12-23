@@ -15,8 +15,8 @@ class ModelTable
     /** @var array<string, Throwable> */
     protected static array $unreachable = [];
 
-    /** @var array<string, string|null> */
-    protected static array $hashes = [];
+    /** @var array<string, list<array{name: string, type: string, nullable: bool}>> */
+    protected static array $columns = [];
 
     /**
      * @param  class-string<Model>  $model
@@ -30,11 +30,12 @@ class ModelTable
     }
 
     /**
-     * A hash of the table's columns, or null when the database can't be asked.
+     * The table's columns, or null when the database can't be asked.
      *
      * @param  array{connection: string|null, name: string}  $table
+     * @return list<array{name: string, type: string, nullable: bool}>|null
      */
-    public static function hash(array $table): ?string
+    public static function columns(array $table): ?array
     {
         $connection = $table['connection'] ?? DB::getDefaultConnection();
 
@@ -45,19 +46,45 @@ class ModelTable
 
         $key = $connection.'.'.$table['name'];
 
-        if (array_key_exists($key, static::$hashes)) {
-            return static::$hashes[$key];
+        if (array_key_exists($key, static::$columns)) {
+            return static::$columns[$key];
         }
 
         try {
-            $columns = DB::connection($connection)->getSchemaBuilder()->getColumns($table['name']);
+            return static::$columns[$key] = DB::connection($connection)->getSchemaBuilder()->getColumns($table['name']);
         } catch (Throwable $e) {
             static::$unreachable[$connection] = $e;
 
             return null;
         }
+    }
 
-        return static::$hashes[$key] = hash('xxh128', serialize($columns));
+    /**
+     * The best there is to know about the table: its real columns or, without
+     * those, the ones its migrations describe.
+     *
+     * @param  array{connection: string|null, name: string}  $table
+     * @return array{columns: list<array{name: string, type: string, nullable: bool}>, complete: bool}
+     */
+    public static function describe(array $table): array
+    {
+        $columns = static::columns($table) ?? [];
+
+        return $columns === []
+            ? MigrationSchema::table($table) ?? ['columns' => [], 'complete' => false]
+            : ['columns' => $columns, 'complete' => true];
+    }
+
+    /**
+     * A hash of the table's columns, or null when the database can't be asked.
+     *
+     * @param  array{connection: string|null, name: string}  $table
+     */
+    public static function hash(array $table): ?string
+    {
+        $columns = static::columns($table);
+
+        return $columns === null ? null : hash('xxh128', serialize($columns));
     }
 
     /**
@@ -73,6 +100,7 @@ class ModelTable
     public static function flush(): void
     {
         static::$unreachable = [];
-        static::$hashes = [];
+        static::$columns = [];
+        MigrationSchema::flush();
     }
 }
