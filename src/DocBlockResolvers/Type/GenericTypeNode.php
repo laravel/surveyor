@@ -2,9 +2,11 @@
 
 namespace Laravel\Surveyor\DocBlockResolvers\Type;
 
+use BackedEnum;
 use Laravel\Surveyor\DocBlockResolvers\AbstractResolver;
 use Laravel\Surveyor\Support\Iterables;
 use Laravel\Surveyor\Types\ArrayShapeType;
+use Laravel\Surveyor\Types\ArrayType;
 use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\MultiType;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
@@ -49,9 +51,38 @@ class GenericTypeNode extends AbstractResolver
             case 'non-negative-int':
             case 'non-positive-int':
                 return Type::int();
+            case 'value-of':
+                return $this->valueOf($genericTypes[0] ?? null);
+            case 'key-of':
+                return $this->keyOf($genericTypes[0] ?? null);
             default:
                 return $this->handleUnknownType($node);
         }
+    }
+
+    protected function valueOf(?TypeContract $type): TypeContract
+    {
+        if ($type instanceof ClassType && is_subclass_of($type->value, BackedEnum::class)) {
+            return Type::union(...array_map(fn (BackedEnum $case) => Type::from($case->value), $type->value::cases()));
+        }
+
+        return match (true) {
+            $type instanceof ArrayType && $type->value !== [] => Type::union(...array_values($type->value)),
+            $type instanceof ArrayShapeType => $type->valueType,
+            default => Type::mixed(),
+        };
+    }
+
+    protected function keyOf(?TypeContract $type): TypeContract
+    {
+        return match (true) {
+            $type instanceof ArrayType && $type->value !== [] => Type::union(...array_map(
+                fn (int|string $key) => is_int($key) ? Type::int($key) : new StringType($key),
+                array_keys($type->value),
+            )),
+            $type instanceof ArrayShapeType => $type->keyType,
+            default => Type::mixed(),
+        };
     }
 
     protected function resolveGeneric(?TypeContract $type)
@@ -113,8 +144,8 @@ class GenericTypeNode extends AbstractResolver
             if ($type instanceof ArrayShapeType) {
                 return $type;
             }
-
-            return null;
         }
+
+        return Type::mixed();
     }
 }

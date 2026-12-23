@@ -34,10 +34,10 @@ class ArrayShapeNode extends AbstractResolver
             $item->keyName instanceof Ast\Type\IdentifierTypeNode => new StringType($item->keyName->name),
             default => $this->from($item->keyName),
         };
-        $value = $this->from($item->valueType);
+        $value = $this->from($item->valueType) ?? Type::mixed();
 
         if ($item->optional) {
-            $value = ($value ?? Type::mixed())->optional();
+            $value = $value->optional();
         }
 
         return [$key, $value];
