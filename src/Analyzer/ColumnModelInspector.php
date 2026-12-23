@@ -2,8 +2,8 @@
 
 namespace Laravel\Surveyor\Analyzer;
 
+use ArrayAccess;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\ModelInfo;
 use Illuminate\Database\Eloquent\ModelInspector;
 use Illuminate\Support\Collection;
 use Laravel\Surveyor\Debug\Debug;
@@ -21,8 +21,9 @@ class ColumnModelInspector extends ModelInspector
     /**
      * @param  class-string<Model>  $model
      * @param  list<array{name: string, type: string, nullable: bool}>  $columns
+     * @return array<string, mixed>|ArrayAccess<string, mixed>
      */
-    public function inspectWithColumns(string $model, array $columns): ModelInfo
+    public function inspectWithColumns(string $model, array $columns): array|ArrayAccess
     {
         $this->columns = $columns;
 

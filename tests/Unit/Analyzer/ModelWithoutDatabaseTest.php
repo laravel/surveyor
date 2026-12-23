@@ -15,12 +15,12 @@ beforeEach(function () {
     if (! class_exists('App\Models\DockFixture')) {
         require_once createPhpFixture('namespace App\Models;
 
-        class BoatFixture extends \Illuminate\Database\Eloquent\Model {}
+        class FerryFixture extends \Illuminate\Database\Eloquent\Model {}
 
         class DockFixture extends \Illuminate\Database\Eloquent\Model
         {
-            public function boats() { return $this->belongsToMany(BoatFixture::class, "boat_dock", "dock_id", "boat_id"); }
-            public function busy() { return $this->hasMany(BoatFixture::class)->where("id", static::query()->max("id")); }
+            public function boats() { return $this->belongsToMany(FerryFixture::class, "boat_dock", "dock_id", "boat_id"); }
+            public function busy() { return $this->hasMany(FerryFixture::class)->where("id", static::query()->max("id")); }
             protected function label(): \Illuminate\Database\Eloquent\Casts\Attribute { return \Illuminate\Database\Eloquent\Casts\Attribute::make(get: fn (): string => "x"); }
         }');
     }
