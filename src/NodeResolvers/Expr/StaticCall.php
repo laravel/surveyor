@@ -16,7 +16,7 @@ use Laravel\Surveyor\Analyzer\ResourceAnalyzer;
 use Laravel\Surveyor\NodeResolvers\AbstractResolver;
 use Laravel\Surveyor\NodeResolvers\Shared\AddsValidationRules;
 use Laravel\Surveyor\NodeResolvers\Shared\ResolvesArraySubsets;
-use Laravel\Surveyor\NodeResolvers\Shared\ResolvesClosureReturnTypes;
+use Laravel\Surveyor\NodeResolvers\Shared\ResolvesCollectionCalls;
 use Laravel\Surveyor\NodeResolvers\Shared\ResolvesEloquentAttributes;
 use Laravel\Surveyor\NodeResolvers\Shared\ResolvesJsonResponses;
 use Laravel\Surveyor\NodeResolvers\Shared\ResolvesWrappedResources;
@@ -39,7 +39,7 @@ use Throwable;
 
 class StaticCall extends AbstractResolver
 {
-    use AddsValidationRules, ResolvesArraySubsets, ResolvesClosureReturnTypes, ResolvesEloquentAttributes, ResolvesJsonResponses, ResolvesWrappedResources;
+    use AddsValidationRules, ResolvesArraySubsets, ResolvesCollectionCalls, ResolvesEloquentAttributes, ResolvesJsonResponses, ResolvesWrappedResources;
 
     public function resolve(Node\Expr\StaticCall $node)
     {
@@ -118,6 +118,10 @@ class StaticCall extends AbstractResolver
 
         if ($method === 'toArray' && $shape = $this->wrappedModelArray($node)) {
             return $shape;
+        }
+
+        if ($plucked = $this->resolveQueryCall($class, $method, $node)) {
+            return $plucked;
         }
 
         $entityReturnTypes = $this->handleEntities($class, $method, $node);

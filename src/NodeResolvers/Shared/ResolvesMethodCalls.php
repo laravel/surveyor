@@ -22,7 +22,7 @@ use PhpParser\Node;
 
 trait ResolvesMethodCalls
 {
-    use AddsValidationRules, LazilyLoadsDependencies, ResolvesArraySubsets, ResolvesCollectionCalls, ResolvesJsonResponses, ResolvesResourceConditionals;
+    use AddsValidationRules, LazilyLoadsDependencies, ResolvesArraySubsets, ResolvesCollectionCalls, ResolvesHigherOrderCalls, ResolvesJsonResponses, ResolvesResourceConditionals;
 
     protected function resolveMethodCall(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall $node)
     {
@@ -52,6 +52,10 @@ trait ResolvesMethodCalls
     {
         if (! $var instanceof ClassType) {
             return Type::mixed();
+        }
+
+        if ($result = $this->throughHigherOrderProxy($var, fn (TypeContract $item) => $this->resolveMethodCallOn($item, $node))) {
+            return $result;
         }
 
         $methodName = $node->name instanceof Node\Identifier
@@ -123,7 +127,7 @@ trait ResolvesMethodCalls
             return $result;
         }
 
-        if ($result = $this->resolveCollectionCall($var, $methodName->value, $node)) {
+        if ($result = $this->resolveCollectionCall($var, $methodName->value, $node) ?? $this->resolveQueryCall($var, $methodName->value, $node)) {
             return $result;
         }
 

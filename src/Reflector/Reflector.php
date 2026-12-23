@@ -360,6 +360,15 @@ class Reflector
             return $this->modelPropertyType($reflection, $name);
         }
 
+        // A resource passes what it doesn't have on to the model it wraps.
+        if ($this->inheritsUntypedResource($reflection) && ! $reflection->hasProperty($name)) {
+            $wrapped = app(ResourceAnalyzer::class)->wrappedClass($reflection->getName());
+
+            if ($wrapped !== null && is_subclass_of($wrapped, Model::class) && $type = $this->propertyType($name, new ClassType($wrapped), $node)) {
+                return $type;
+            }
+        }
+
         if ($reflection->getName() === 'BackedEnum' && $name === 'value') {
             return Type::union(Type::string(), Type::int());
         }
@@ -572,7 +581,7 @@ class Reflector
                 }
             }
 
-            if ($methodReflection !== null && $this->saysLittle($returnTypes) && $inferred = $this->typeFromBody($methodReflection)) {
+            if ($methodReflection !== null && $this->saysLittle($returnTypes) && $inferred = $this->typeFromBody($methodReflection, calledAsParent: $node instanceof Expr\StaticCall && $node->class instanceof Node\Name && $node->class->toString() === 'parent')) {
                 return [$inferred];
             }
 
@@ -732,9 +741,10 @@ class Reflector
     /**
      * What a method's body returns, for one whose declaration doesn't say.
      * Packages are left out: their bodies are written for every app, so they
-     * rarely say more than the declaration does.
+     * rarely say more than the declaration does. A class that calls parent::
+     * builds on that very body, so there it counts.
      */
-    protected function typeFromBody(ReflectionMethod $method): ?TypeContract
+    protected function typeFromBody(ReflectionMethod $method, bool $calledAsParent = false): ?TypeContract
     {
         $path = $method->getFileName();
 
@@ -743,7 +753,7 @@ class Reflector
             return null;
         }
 
-        if ($method->isAbstract() || ! $path || Util::isVendorPath($path)) {
+        if ($method->isAbstract() || ! $path || (Util::isVendorPath($path) && ! $calledAsParent)) {
             return null;
         }
 
@@ -1147,6 +1157,13 @@ class Reflector
         }
 
         return null;
+    }
+
+    public function documentedReturnType(ReflectionMethod $method): ?TypeContract
+    {
+        $types = $this->parseMethodDocBlock($method, $method->getDeclaringClass());
+
+        return $types === [] ? null : Type::union(...$types);
     }
 
     /**

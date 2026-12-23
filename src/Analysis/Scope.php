@@ -14,6 +14,7 @@ use Laravel\Surveyor\Types\Contracts\Type;
 use Laravel\Surveyor\Types\TemplateTagType;
 use Laravel\Surveyor\Types\Type as SurveyorType;
 use PhpParser\Comment\Doc;
+use PhpParser\Node;
 
 class Scope
 {
@@ -57,6 +58,9 @@ class Scope
 
     protected array $macros = [];
 
+    /** @var array<string, array<int, Type>> */
+    protected array $closures = [];
+
     /**
      * @var TemplateTagType[]
      */
@@ -87,6 +91,28 @@ class Scope
     {
         $this->macros[$class] ??= [];
         $this->macros[$class][$name] = $resolution;
+    }
+
+    public function addClosure(Node $closure, Type $returnType): void
+    {
+        $scope = $this;
+
+        while ($scope->parent) {
+            $scope = $scope->parent;
+        }
+
+        $scope->closures[$closure->getStartLine().'-'.$closure->getEndLine()][$closure->getStartFilePos()] = $returnType;
+    }
+
+    /**
+     * What the closure on these lines returns, or null when there is none or
+     * more than one, since then nothing tells them apart.
+     */
+    public function closureReturnType(int $startLine, int $endLine): ?Type
+    {
+        $found = array_values($this->closures["{$startLine}-{$endLine}"] ?? []);
+
+        return count($found) === 1 ? $found[0] : null;
     }
 
     public function macros(): array

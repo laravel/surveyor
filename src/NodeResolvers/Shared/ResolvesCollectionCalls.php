@@ -2,8 +2,11 @@
 
 namespace Laravel\Surveyor\NodeResolvers\Shared;
 
+use Closure;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Collection;
 use Laravel\Surveyor\Support\Iterables;
 use Laravel\Surveyor\Support\Paginators;
@@ -23,7 +26,7 @@ use ReflectionMethod;
  */
 trait ResolvesCollectionCalls
 {
-    use ResolvesClosureReturnTypes;
+    use ResolvesArraySubsets, ResolvesClosureReturnTypes;
 
     protected function resolveCollectionCall(ClassType $collection, string $method, Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall $node): ?TypeContract
     {
@@ -42,10 +45,14 @@ trait ResolvesCollectionCalls
         $callback = fn (TypeContract ...$with) => $first === null ? null : $this->resolveClosureReturnType($first, $with);
 
         return match ($method) {
-            'map' => $this->collectionOf($collection, $key, $callback($value, $key) ?? Type::mixed()),
             'mapInto' => $this->collectionOf($collection, $key, $this->instanceNamedBy($first)),
             'mapWithKeys' => $this->collectionFromParts($collection, $callback($value, $key), $key),
-            'flatMap' => $this->flattenedCollection($collection, $callback($value, $key), $key),
+            'map', 'flatMap' => $this->resultWithCallback($collection, $method, $key, $value, fn () => $callback($value, $key)),
+            'max', 'min', 'sum', 'avg', 'average' => $this->resultWithCallback($collection, $method, $key, $value, fn () => match (true) {
+                $first === null => $value,
+                $first instanceof Node\Scalar\String_ => $this->pluckedFrom($value, $first),
+                default => $callback($value, $key),
+            }),
             'filter' => $this->collectionOf($collection, Iterables::withGaps($key), $args === [] ? Type::withoutNull($value) ?? Type::never() : $value),
             'whereNotNull' => $this->collectionOf($collection, Iterables::withGaps($key), $args === [] ? Type::withoutNull($value) ?? Type::never() : $value),
             'reject', 'where', 'whereIn', 'whereNotIn', 'whereNull', 'whereStrict', 'whereBetween', 'whereInstanceOf',
@@ -60,7 +67,7 @@ trait ResolvesCollectionCalls
             ]),
             'partition' => Type::array(array_fill(0, 2, $this->collectionOf($collection, Iterables::withGaps($key), $value))),
             'chunk' => $this->supportCollection(Type::int(), $this->collectionOf($collection, isset($args[1]) ? Type::int() : Iterables::withGaps($key), $value)),
-            'pluck' => $this->supportCollection(isset($args[1]) ? Iterables::anyKey() : Type::int(), $this->pluckedFrom($value, $first)),
+            'pluck' => $this->plucked($value, $args),
             'values' => $this->collectionOf($collection, Type::int(), $value),
             'keys' => $this->supportCollection(Type::int(), $key),
             'toBase', 'collect' => $this->supportCollection($key, $value),
@@ -78,6 +85,65 @@ trait ResolvesCollectionCalls
             'tap', 'each', 'load', 'loadMissing', 'loadCount', 'loadMorph' => $collection,
             default => null,
         };
+    }
+
+    /**
+     * Collection methods whose answer depends only on what the callback gives for one item.
+     *
+     * @param  Closure(): ?TypeContract  $returned
+     */
+    protected function resultWithCallback(ClassType $collection, string $method, TypeContract $key, TypeContract $value, Closure $returned): ?TypeContract
+    {
+        return match ($method) {
+            'map' => $this->collectionOf($collection, $key, $returned() ?? Type::mixed()),
+            'flatMap' => $this->flattenedCollection($collection, $returned(), $key),
+            'max', 'min' => Iterables::widen($returned() ?? Type::mixed())->nullable(),
+            'sum' => Type::is($sum = $returned() ?? Type::mixed(), IntType::class) ? Type::int() : Type::union(Type::int(), Type::float()),
+            'avg', 'average' => Type::union(Type::int(), Type::float())->nullable(),
+            'contains', 'doesntContain', 'every', 'some' => Type::bool(),
+            'each' => $collection,
+            'first' => $value->nullable(),
+            'keyBy' => $this->collectionOf($collection, Iterables::anyKey(), $value),
+            'groupBy' => (new ClassType($collection->resolved()))->setGenericTypes([Iterables::anyKey(), $this->collectionOf($collection, Type::int(), $value)]),
+            'partition' => Type::array(array_fill(0, 2, $this->collectionOf($collection, Iterables::withGaps($key), $value))),
+            'takeUntil', 'takeWhile' => $this->collectionOf($collection, $key, $value),
+            'filter', 'reject', 'skipUntil', 'skipWhile', 'sortBy', 'sortByDesc', 'unique' => $this->rearranged($collection, $method, $key, $value),
+            default => null,
+        };
+    }
+
+    /**
+     * @param  array<Node\Arg>  $args
+     */
+    protected function plucked(TypeContract $from, array $args): ClassType
+    {
+        $key = isset($args[1]) ? $this->pluckedFrom($from, $args[1]->value) : null;
+
+        return $this->supportCollection(match (true) {
+            $key === null => Type::int(),
+            Type::is($key, StringType::class) && ! $key->isNullable() => Type::string(),
+            default => Iterables::anyKey(),
+        }, $this->pluckedFrom($from, $args[0]->value ?? null));
+    }
+
+    /**
+     * A query's own docblock leaves the plucked values as mixed, while the
+     * column says what they are.
+     */
+    protected function resolveQueryCall(ClassType $query, string $method, Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node): ?TypeContract
+    {
+        if ($method !== 'pluck' || $node->isFirstClassCallable()) {
+            return null;
+        }
+
+        $class = $query->resolved();
+        $model = match (true) {
+            is_subclass_of($class, Model::class) => $node instanceof Node\Expr\StaticCall ? $query : null,
+            is_a($class, Builder::class, true), is_a($class, Relation::class, true) => array_values($query->genericTypes())[0] ?? null,
+            default => null,
+        };
+
+        return $model instanceof ClassType && is_subclass_of($model->resolved(), Model::class) ? $this->plucked($model, $node->getArgs()) : null;
     }
 
     protected function resolvePaginatorCall(ClassType $paginator, string $method, Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall $node): ?TypeContract
