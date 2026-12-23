@@ -2,11 +2,19 @@
 
 namespace Laravel\Surveyor\Analyzer;
 
+use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Database\Eloquent\CastsAttributes;
 use Illuminate\Contracts\Support\Arrayable;
+use Illuminate\Database\Eloquent\Casts\AsArrayObject;
+use Illuminate\Database\Eloquent\Casts\AsCollection;
+use Illuminate\Database\Eloquent\Casts\AsEncryptedArrayObject;
+use Illuminate\Database\Eloquent\Casts\AsEncryptedCollection;
+use Illuminate\Database\Eloquent\Casts\AsEnumArrayObject;
+use Illuminate\Database\Eloquent\Casts\AsEnumCollection;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelInspector;
+use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
 use Laravel\Surveyor\Analysis\Scope;
 use Laravel\Surveyor\Analyzed\ClassLikeResult;
@@ -18,7 +26,9 @@ use Laravel\Surveyor\Support\Markers;
 use Laravel\Surveyor\Types\ArrayType;
 use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
+use Laravel\Surveyor\Types\StringType;
 use Laravel\Surveyor\Types\Type;
+use Laravel\Surveyor\Types\UnionType;
 use ReflectionClass;
 use ReflectionMethod;
 use Throwable;
@@ -38,7 +48,27 @@ class ModelAnalyzer
     {
         $this->reflector->setScope($scope);
 
+        if (! (new ReflectionClass($model))->isInstantiable()) {
+            return;
+        }
+
+        // Until the table says otherwise, there are columns nobody has seen.
+        $result->flagUnknownColumns();
+
+        $table = ModelTable::of($model);
+        $hash = ModelTable::hash($table);
+
+        AnalyzedCache::dependsOnTable($scope->fullPath(), $table, $hash);
+
+        $this->addRelationCounts($model, $result, $scope);
+
+        if ($hash === null) {
+            return;
+        }
+
         $info = $this->modelInspector->inspect($model);
+
+        $result->flagUnknownColumns(collect($info['attributes'])->whereNotNull('type')->isEmpty());
 
         foreach ($info['attributes'] as $attribute) {
             // An annotation is a deliberate statement about the attribute, so it beats
@@ -59,9 +89,10 @@ class ModelAnalyzer
                 $type,
                 modelAttribute: true,
                 ignore: $this->inheritedMarker($model, $result, $attribute['name']),
-                serialized: ! $attribute['hidden'] && ($attribute['type'] !== null || $attribute['appended']),
+                hidden: $attribute['hidden'],
+                appended: $attribute['type'] !== null || $attribute['appended'],
             ));
-            $scope->state()->properties()->addManually($attribute['name'], $type, 0, 0, 0, 0);
+            $scope->state()->properties()->addManually($attribute['name'], $this->valueInPhp($attribute, $type), 0, 0, 0, 0);
         }
 
         foreach ($info['relations'] as $relation) {
@@ -73,31 +104,31 @@ class ModelAnalyzer
                 'MorphedByMany',
             ]);
 
-            if ($isCollection) {
-                $type = Type::arrayShape(Type::int(), new ClassType($relation['related']));
-                $result->addProperty(new PropertyResult(
-                    $relation['name'],
-                    $type,
-                    modelRelation: true,
-                    ignore: $this->inheritedMarker($model, $result, $relation['name']),
-                ));
-                $scope->state()->properties()->addManually($relation['name'], $type, 0, 0, 0, 0);
-            } else {
-                // A singular relation has nothing to return when the related
-                // record is missing, whatever the foreign key says.
-                $type = (new ClassType($relation['related']))->nullable();
-                $result->addProperty(new PropertyResult(
-                    $relation['name'],
-                    $type,
-                    modelRelation: true,
-                    ignore: $this->inheritedMarker($model, $result, $relation['name']),
-                ));
+            $related = $relation['type'] === 'MorphTo' ? $this->morphedModels($model, $relation['name']) : new ClassType($relation['related']);
+
+            // A singular relation has nothing to return when the related
+            // record is missing, whatever the foreign key says.
+            $type = $isCollection ? Type::arrayShape(Type::int(), $related) : $related->nullable();
+
+            $column = $result->property($relation['name']);
+            $sharesName = $column !== null && $column->modelAttribute;
+
+            $result->addProperty(new PropertyResult(
+                $relation['name'],
+                $type,
+                modelRelation: true,
+                ignore: $this->inheritedMarker($model, $result, $relation['name']),
+                column: $sharesName ? $column : null,
+            ));
+
+            // Reading the property gives the column, and only JSON prefers the relation.
+            if (! $sharesName) {
                 $scope->state()->properties()->addManually($relation['name'], $type, 0, 0, 0, 0);
             }
 
             $relationType = new ClassType('Illuminate\\Database\\Eloquent\\Relations\\'.$relation['type']);
             $relationType->setGenericTypes([
-                'TRelatedModel' => new ClassType($relation['related']),
+                'TRelatedModel' => $related,
                 'TDeclaringModel' => new ClassType($model),
             ]);
 
@@ -112,10 +143,82 @@ class ModelAnalyzer
     }
 
     /**
+     * The columns that $withCount adds to every query, named the way the query
+     * builder names them.
+     *
+     * @return list<string>
+     */
+    protected function relationCounts(string $model): array
+    {
+        $counted = (new ReflectionClass($model))->getDefaultProperties()['withCount'] ?? [];
+
+        return array_map(function (string $relation) {
+            $segments = explode(' ', $relation);
+
+            return count($segments) === 3 && Str::lower($segments[1]) === 'as'
+                ? $segments[2]
+                : Str::snake(preg_replace('/[^[:alnum:][:space:]_]/u', '', "{$relation} count *"));
+        }, array_values(array_filter($counted, is_string(...))));
+    }
+
+    /**
+     * Every record has these, so they are attributes even though no column
+     * holds them. What the model says about one itself beats the count.
+     *
+     * @param  class-string<Model>  $model
+     */
+    protected function addRelationCounts(string $model, ClassLikeResult $result, Scope $scope): void
+    {
+        $casts = (new $model)->getCasts();
+
+        foreach ($this->relationCounts($model) as $name) {
+            $type = $result->property($name)?->type
+                ?? (isset($casts[$name]) ? $this->resolveCast($casts[$name]) : Type::int());
+
+            $result->addProperty(new PropertyResult($name, $type, modelAttribute: true, ignore: $this->inheritedMarker($model, $result, $name)));
+            $scope->state()->properties()->addManually($name, $type, 0, 0, 0, 0);
+        }
+    }
+
+    /**
+     * Any model can sit behind a morphTo(), and without a record to look at
+     * Laravel names the model itself. Only the docblock knows better.
+     */
+    protected function morphedModels(string $model, string $relation): TypeContract
+    {
+        $method = new ReflectionMethod($model, $relation);
+        $documented = $this->reflector->documentedReturnType($method);
+        $related = $documented instanceof ClassType ? array_values($documented->genericTypes())[0] ?? null : null;
+        $models = $related instanceof UnionType ? $related->types : [$related];
+
+        foreach ($models as $type) {
+            if (! $type instanceof ClassType || ! is_subclass_of($type->resolved(), Model::class)) {
+                return Type::mixed();
+            }
+        }
+
+        return $related;
+    }
+
+    /**
+     * Code that reads a date from a model gets an object, and only JSON gets a string.
+     */
+    protected function valueInPhp(array $attribute, TypeContract $type): TypeContract
+    {
+        if (! $type instanceof StringType || ! preg_match('/^(immutable_)?date(time)?(:|$)/', (string) ($attribute['cast'] ?? ''), $matches)) {
+            return $type;
+        }
+
+        $date = $matches[1] === '' ? Date::now()::class : CarbonImmutable::class;
+
+        return (new ClassType($date))->nullable($type->isNullable())->optional($type->isOptional());
+    }
+
+    /**
      * The array a model turns into: its visible columns and appended
      * attributes, plus whichever relations happen to be loaded.
      */
-    public function serializedShape(string $model): ?ArrayType
+    public function serializedShape(string $model, bool $withRelations = true): ?ArrayType
     {
         if ((new ReflectionMethod($model, 'toArray'))->getDeclaringClass()->getName() !== Model::class) {
             return null;
@@ -134,14 +237,28 @@ class ModelAnalyzer
                 continue;
             }
 
+            if ($property->modelRelation && ! $withRelations) {
+                $property = $property->column;
+            }
+
+            if ($property?->type === null) {
+                continue;
+            }
+
             if ($property->modelRelation) {
-                $shape[$model::$snakeAttributes ? Str::snake($property->name) : $property->name] ??= $property->type->optional();
-            } elseif ($property->modelAttribute && $property->serialized) {
-                $shape[$property->name] = $property->type;
+                $name = $model::$snakeAttributes ? Str::snake($property->name) : $property->name;
+                $column = $shape[$name] ?? $property->column?->type;
+
+                // A loaded relation takes the place of a column with the same name.
+                $shape[$name] = $column !== null ? Type::either($column, $property->type->required()) : $property->type->optional();
+            } elseif ($property->modelAttribute && ! $property->hidden) {
+                $shape[$property->name] = $property->appended ? $property->type : $property->type->optional();
             }
         }
 
-        return $shape === [] ? null : new ArrayType($shape);
+        return $shape === [] && ! $result->hasUnknownColumns()
+            ? null
+            : (new ArrayType($shape))->withUnknownKeys($result->hasUnknownColumns());
     }
 
     /**
@@ -309,7 +426,8 @@ class ModelAnalyzer
             // Decoded without associative mode, so always an object.
             'object', 'encrypted:object' => Type::arrayShape(Type::mixed(), Type::mixed()),
             'timestamp', 'int', 'integer', 'float' => Type::int(),
-            'attribute', 'encrypted' => Type::mixed(),
+            'attribute' => Type::mixed(),
+            'encrypted' => Type::string(),
             'hashed', 'date', 'datetime', 'immutable_date', 'immutable_datetime',  'string' => Type::string(),
             'bool', 'boolean' => Type::bool(),
             default => null,
@@ -319,11 +437,44 @@ class ModelAnalyzer
             return $result;
         }
 
+        if (str_starts_with($cast, 'decimal:')) {
+            return Type::string();
+        }
+
+        if ($items = $this->resolveCollectionCast($cast)) {
+            return $items;
+        }
+
         if (class_exists($cast)) {
             return Type::from($this->resolveClassCast($cast));
         }
 
         return $this->resolveNonCast($cast);
+    }
+
+    /**
+     * Laravel's own casts that hold a set of items, which AsEnumCollection::of()
+     * and its like name after a colon.
+     */
+    protected function resolveCollectionCast(string $cast): ?TypeContract
+    {
+        [$class, $arguments] = [...explode(':', $cast, 2), ''];
+
+        if (in_array($class, [AsEnumCollection::class, AsEnumArrayObject::class], true)) {
+            return Type::arrayShape(Type::int(), enum_exists($arguments) ? new ClassType($arguments) : Type::mixed());
+        }
+
+        if (! in_array($class, [AsCollection::class, AsArrayObject::class, AsEncryptedCollection::class, AsEncryptedArrayObject::class], true)) {
+            return null;
+        }
+
+        // AsCollection::of() puts the item's class after the collection's.
+        $item = explode(',', $arguments)[1] ?? '';
+
+        return Type::arrayShape(
+            Type::union(Type::int(), Type::string()),
+            class_exists($item) ? new ClassType($item) : Type::mixed(),
+        );
     }
 
     protected function resolveClassCast(string $cast): TypeContract

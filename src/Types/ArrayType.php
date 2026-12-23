@@ -14,6 +14,8 @@ class ArrayType extends AbstractType implements Contracts\Type
 
     protected bool $undescribed = false;
 
+    protected bool $open = false;
+
     public function __construct(public readonly array $value)
     {
         //
@@ -47,6 +49,56 @@ class ArrayType extends AbstractType implements Contracts\Type
     public function isUndescribed(): bool
     {
         return $this->undescribed;
+    }
+
+    /**
+     * The same array, known to hold more than the keys listed.
+     */
+    public function withUnknownKeys(bool $open = true): static
+    {
+        $copy = clone $this;
+        $copy->open = $open;
+
+        return $copy;
+    }
+
+    /**
+     * As array_merge_recursive() joins the two, which keeps both sides of a nested array.
+     */
+    public function mergedWith(ArrayType $other): self
+    {
+        $merged = $this->value;
+
+        foreach ($other->value as $key => $type) {
+            $merged[$key] = ($merged[$key] ?? null) instanceof self && $type instanceof self
+                ? $merged[$key]->mergedWith($type)
+                : $type;
+        }
+
+        return (new self($merged))->withUnknownKeys($this->open || $other->hasUnknownKeys());
+    }
+
+    /**
+     * Whether every key can be missing at once. PHP sends that as [], not {}.
+     */
+    public function mayBeEmpty(): bool
+    {
+        if ($this->value === [] || $this->isList()) {
+            return false;
+        }
+
+        foreach ($this->value as $type) {
+            if (! $type->isOptional()) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    public function hasUnknownKeys(): bool
+    {
+        return $this->open;
     }
 
     public function keys(): array
@@ -99,6 +151,6 @@ class ArrayType extends AbstractType implements Contracts\Type
 
     public function id(): string
     {
-        return $this->isKnownEmpty() ? 'empty' : json_encode($this->value);
+        return $this->isKnownEmpty() ? 'empty' : json_encode($this->value).($this->open ? '+' : '').($this->mayBeEmpty() ? '?' : '');
     }
 }

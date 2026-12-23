@@ -42,15 +42,18 @@ class ClassMethod extends AbstractResolver
         }
 
         if ($node->name == '__construct') {
+            $owner = $this->scope->parent()->result();
+
             foreach ($node->params as $param) {
-                if (! $param->isPromoted()) {
+                // An anonymous class inside a method has no result of its own.
+                if (! $owner instanceof ClassLikeResult || ! $param->isPromoted()) {
                     continue;
                 }
 
-                $this->scope->parent()->result()->addProperty(
+                $owner->addProperty(
                     new PropertyResult(
                         name: $param->var->name,
-                        type: $this->from($param->type),
+                        type: $param->type === null ? null : $this->from($param->type),
                         visibility: match (true) {
                             $param->isProtected() => 'protected',
                             $param->isPrivate() => 'private',

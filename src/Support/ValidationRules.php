@@ -22,6 +22,8 @@ class ValidationRules
         Rules\Numeric::class => 'Numeric',
         Rules\Date::class => 'Date',
         Rules\Password::class => 'String',
+        Rules\Exists::class => 'Exists',
+        Rules\Unique::class => 'Unique',
     ];
 
     /**

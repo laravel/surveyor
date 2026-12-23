@@ -5,6 +5,7 @@ namespace Laravel\Surveyor\NodeResolvers\Expr;
 use Laravel\Surveyor\Analysis\Condition;
 use Laravel\Surveyor\NodeResolvers\AbstractResolver;
 use Laravel\Surveyor\NodeResolvers\Shared\ResolvesAssigns;
+use Laravel\Surveyor\Types\Type;
 use PhpParser\Node;
 
 class Assign extends AbstractResolver
@@ -33,11 +34,13 @@ class Assign extends AbstractResolver
                 return null;
             }
 
-            return new Condition($node->var, $result);
+            return new Condition($node->var, $result instanceof Condition ? $result->type : $result);
         }
 
         if ($node->var instanceof Node\Expr\ArrayDimFetch) {
-            return new Condition($node->var, $this->from($node->expr));
+            $result = $this->from($node->expr);
+
+            return new Condition($node->var, $result instanceof Condition ? $result->type : $result ?? Type::mixed());
         }
     }
 }

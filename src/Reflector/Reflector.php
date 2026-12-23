@@ -2,16 +2,22 @@
 
 namespace Laravel\Surveyor\Reflector;
 
+use Closure;
 use DateInterval;
 use DatePeriod;
 use DateTimeInterface;
 use Exception;
+use Illuminate\Database\Eloquent\Attributes\Scope as LocalScope;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Foundation\Application;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Http\Resources\Json\ResourceCollection;
 use Illuminate\Support\Facades\Facade;
+use Laravel\Surveyor\Analysis\Condition;
 use Laravel\Surveyor\Analysis\Scope;
 use Laravel\Surveyor\Analyzed\ClassLikeResult;
 use Laravel\Surveyor\Analyzed\MethodResult;
@@ -29,6 +35,7 @@ use Laravel\Surveyor\Types\TemplateTagType;
 use Laravel\Surveyor\Types\Type;
 use Laravel\Surveyor\Types\UnionType;
 use PhpParser\Node;
+use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\CallLike;
 use PhpParser\Node\Stmt\TraitUse;
 use ReflectionClass;
@@ -47,8 +54,6 @@ class Reflector
 
     protected Scope $scope;
 
-    protected array $appBindings;
-
     protected array $cachedClasses = [];
 
     protected array $cachedFunctions = [];
@@ -56,6 +61,9 @@ class Reflector
     protected array $cachedMacros = [];
 
     protected array $resolvingMethods = [];
+
+    /** @var array<string, true> */
+    protected array $resolvingAliases = [];
 
     /**
      * Methods analyzed ahead of the traversal, kept off the class result so the
@@ -65,6 +73,9 @@ class Reflector
      */
     protected ?WeakMap $analyzedEarly = null;
 
+    /** @var array{0: Node, 1: Closure}|null */
+    protected ?array $argumentReader = null;
+
     /** @var array<string, list<string>> */
     protected array $cachedTraitUseDocBlocks = [];
 
@@ -72,6 +83,50 @@ class Reflector
     {
         $this->scope = $scope;
         $this->getDocBlockParser()->setScope($scope);
+    }
+
+    /**
+     * Runs a lookup for a call whose arguments can be read, so that a template
+     * bound to one of them can be told. The reader takes an argument and, for a
+     * callback, the types it is called with.
+     *
+     * @template TResult
+     *
+     * @param  Closure(Expr, list<TypeContract>|null): ?TypeContract  $reader
+     * @param  Closure(): TResult  $lookup
+     * @return TResult
+     */
+    public function readingArguments(Node $call, Closure $reader, Closure $lookup): mixed
+    {
+        $previous = $this->argumentReader;
+        $this->argumentReader = [$call, $reader];
+
+        try {
+            return $lookup();
+        } finally {
+            $this->argumentReader = $previous;
+        }
+    }
+
+    /**
+     * @param  list<TypeContract>|null  $calledWith
+     */
+    public function argumentType(Node $call, Expr $argument, ?array $calledWith = null): ?TypeContract
+    {
+        // Looking up one call can start on another, whose arguments belong to another scope.
+        if ($this->argumentReader === null || $this->argumentReader[0] !== $call) {
+            return null;
+        }
+
+        $scope = $this->scope;
+
+        try {
+            $type = $this->argumentReader[1]($argument, $calledWith);
+
+            return $type instanceof Condition ? $type->type : $type;
+        } finally {
+            $this->setScope($scope);
+        }
     }
 
     public function functionReturnType(string $name, ?Node $node = null): array
@@ -96,7 +151,7 @@ class Reflector
 
             array_push(
                 $returnTypes,
-                ...$this->getDocBlockParser()->parseReturn($reflection->getDocComment(), $node),
+                ...$this->getDocBlockParser()->parseReturn($reflection->getDocComment(), $node, $this->argumentType(...)),
             );
         }
 
@@ -159,7 +214,7 @@ class Reflector
                 $arg->name = new Node\Identifier($arg->value->value);
 
                 return [
-                    $arg->value->value => $this->scope->state()->getAtLine($arg)->type(),
+                    $arg->value->value => $this->scope->state()->getAtLine($arg)?->type() ?? Type::mixed(),
                 ];
             }
 
@@ -178,9 +233,9 @@ class Reflector
         $firstArg = $node->getArgs()[0];
 
         if ($firstArg->value instanceof Node\Scalar\String_) {
-            if ($this->getAppBinding($firstArg->value->value)) {
-                return $this->getAppBinding($firstArg->value->value)->getConcrete();
-            }
+            $class = app()->getAlias($firstArg->value->value);
+
+            return [Util::isClassOrInterface($class) ? new ClassType($class) : Type::mixed()];
         }
 
         $abstract = $this->getNodeResolver()->from($firstArg->value, $this->scope);
@@ -279,7 +334,7 @@ class Reflector
             }
 
             if ($propertyReflection->isStatic() && $propertyReflection->hasDefaultValue()) {
-                return Type::from($propertyReflection->getValue());
+                return Type::ofValue($propertyReflection->getValue());
             }
         }
 
@@ -302,7 +357,16 @@ class Reflector
         }
 
         if ($reflection->isSubclassOf(Model::class) && $reflection->hasMethod($name)) {
-            return Type::union(...$this->methodReturnType($class, $name));
+            return $this->modelPropertyType($reflection, $name);
+        }
+
+        // A resource passes what it doesn't have on to the model it wraps.
+        if ($this->inheritsUntypedResource($reflection) && ! $reflection->hasProperty($name)) {
+            $wrapped = app(ResourceAnalyzer::class)->wrappedClass($reflection->getName());
+
+            if ($wrapped !== null && is_subclass_of($wrapped, Model::class) && $type = $this->propertyType($name, new ClassType($wrapped), $node)) {
+                return $type;
+            }
         }
 
         if ($reflection->getName() === 'BackedEnum' && $name === 'value') {
@@ -323,6 +387,23 @@ class Reflector
         }
 
         return null;
+    }
+
+    /**
+     * What $model->posts holds: the result of the accessor or relation, not what the method returns.
+     */
+    protected function modelPropertyType(ReflectionClass $reflection, string $name): ?TypeContract
+    {
+        $result = $this->scope->entityName() === $reflection->getName()
+            ? $this->scope->result()
+            : $this->getAnalyzer()->analyze($reflection->getFileName())->result();
+        $property = $result instanceof ClassLikeResult ? $result->property($name) : null;
+
+        if ($property?->modelRelation && $property->type instanceof ArrayShapeType) {
+            return (new ClassType(Collection::class))->setGenericTypes([Type::int(), $property->type->valueType]);
+        }
+
+        return $property?->type;
     }
 
     protected function inheritsUntypedResource(ReflectionClass $reflection): bool
@@ -348,11 +429,7 @@ class Reflector
 
         $constantValue = $reflection->getConstant($constant);
 
-        if ($reflection->isEnum()) {
-            return Type::from($constantValue->value);
-        }
-
-        return Type::from($constantValue);
+        return Type::ofValue($constantValue);
     }
 
     public function methodReturnType(ClassType|string $class, string $method, ?Node $node = null): array
@@ -384,8 +461,8 @@ class Reflector
             if (count($templateTags) > 0) {
                 $genericTypes = $class->genericTypes();
                 $overriddenTags = array_map(
-                    fn ($index, $tag) => isset($genericTypes[$index])
-                        ? new TemplateTagType($tag->name, $genericTypes[$index], $tag->default, $tag->lowerBound, $tag->description)
+                    fn ($index, $tag) => isset($genericTypes[$tag->name]) || isset($genericTypes[$index])
+                        ? new TemplateTagType($tag->name, $genericTypes[$tag->name] ?? $genericTypes[$index], $tag->default, $tag->lowerBound, $tag->description)
                         : $tag,
                     array_keys($templateTags),
                     $templateTags,
@@ -402,8 +479,8 @@ class Reflector
         }
 
         try {
-            if ($reflection->isSubclassOf(Model::class) && $this->scope->result()->hasProperty($method)) {
-                return [$this->scope->result()->getProperty($method)->type];
+            if ($reflection->isSubclassOf(Model::class) && $relation = $this->relationCalled($method)) {
+                return [$relation];
             }
 
             if ($parentType = $this->genericParentDeclaring($class, $reflection, $method)) {
@@ -434,6 +511,10 @@ class Reflector
                 );
             }
 
+            if ($methodReflection === null && $returnTypes === [] && $tagged = $this->taggedMethod($reflection, $method)) {
+                return [$tagged];
+            }
+
             if (count($returnTypes) === 0 && $reflection->isSubclassOf(Model::class)) {
                 array_push(
                     $returnTypes,
@@ -460,10 +541,14 @@ class Reflector
                     }
 
                     if ($mixinReflection->hasMethod($method)) {
-                        array_push($returnTypes, ...$this->methodReturnType($mixin->value, $method, $node));
+                        array_push($returnTypes, ...$this->methodReturnType($mixin, $method, $node));
                         break;
                     }
                 }
+            }
+
+            if ($methodReflection === null && $class instanceof ClassType && $forwarded = $this->forwardedToQuery($class, $method, $returnTypes, $node)) {
+                return $forwarded;
             }
 
             if (count($returnTypes) === 0 && $this->inheritsUntypedResource($reflection)) {
@@ -496,7 +581,7 @@ class Reflector
                 }
             }
 
-            if ($methodReflection !== null && $this->saysLittle($returnTypes) && $inferred = $this->typeFromBody($methodReflection)) {
+            if ($methodReflection !== null && $this->saysLittle($returnTypes) && $inferred = $this->typeFromBody($methodReflection, calledAsParent: $node instanceof Expr\StaticCall && $node->class instanceof Node\Name && $node->class->toString() === 'parent')) {
                 return [$inferred];
             }
 
@@ -519,6 +604,129 @@ class Reflector
     }
 
     /**
+     * What a name stands for when a class declares it with @phpstan-type or imports it.
+     */
+    public function typeAlias(string $name, Scope $scope): ?TypeContract
+    {
+        $class = $scope->entityName();
+        $key = $class.'::'.$name;
+
+        if (isset($this->resolvingAliases[$key]) || $class === null || ! Util::isClassOrInterface($class)) {
+            return null;
+        }
+
+        $docBlock = (new ReflectionClass($class))->getDocComment();
+
+        if (! $docBlock || ! str_contains($docBlock, $name)) {
+            return null;
+        }
+
+        $scopeToRestore = $this->scope ?? null;
+        $this->resolvingAliases[$key] = true;
+
+        try {
+            $this->setScope($scope);
+            $alias = $this->getDocBlockParser()->parseTypeAlias($docBlock, $name);
+
+            if (! is_array($alias)) {
+                return $alias;
+            }
+
+            [$from, $original] = $alias;
+            $from = $scope->getUse($from);
+
+            if (! Util::isClassOrInterface($from) || ! $file = $this->reflectClass($from)->getFileName()) {
+                return null;
+            }
+
+            $fromScope = $this->getAnalyzer()->analyze($file)->analyzed();
+
+            return $fromScope === null ? null : $this->typeAlias($original, $fromScope);
+        } finally {
+            unset($this->resolvingAliases[$key]);
+
+            if ($scopeToRestore !== null) {
+                $this->setScope($scopeToRestore);
+            }
+        }
+    }
+
+    /**
+     * What an @method tag says, on the class itself, its parents or their traits.
+     */
+    protected function taggedMethod(ReflectionClass $reflection, string $method): ?TypeContract
+    {
+        $pattern = '/@method\s[^\n]*\b'.preg_quote($method, '/').'\s*\(/';
+
+        for ($class = $reflection; $class; $class = $class->getParentClass()) {
+            foreach ([$class, ...array_values($class->getTraits())] as $source) {
+                $docBlock = $source->getDocComment();
+
+                if ($docBlock && preg_match($pattern, $docBlock)) {
+                    return $this->getDocBlockParser()->parseMethods($docBlock)[$method] ?? null;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The relation $model->posts() gives, as opposed to the models of $model->posts.
+     */
+    protected function relationCalled(string $method): ?TypeContract
+    {
+        $result = $this->scope->result();
+        $relation = $result instanceof ClassLikeResult ? $result->method($method) : null;
+
+        return $relation?->isModelRelation() ? $relation->returnType() : null;
+    }
+
+    /**
+     * What a relation or an Eloquent builder answers to a call it passes on to
+     * the query underneath: itself, whenever the query would answer with itself.
+     *
+     * @param  list<TypeContract>  $returnTypes
+     * @return list<TypeContract>|null
+     */
+    protected function forwardedToQuery(ClassType $class, string $method, array $returnTypes, ?Node $node): ?array
+    {
+        $isRelation = is_a($class->value, Relation::class, true);
+
+        if (! $isRelation && ! is_a($class->value, Builder::class, true)) {
+            return null;
+        }
+
+        $model = array_values($class->genericTypes())[0] ?? null;
+
+        if ($isRelation && $model instanceof ClassType) {
+            $returnTypes = $this->methodReturnType((new ClassType(Builder::class))->setGenericTypes([$model]), $method, $node);
+        } elseif ($returnTypes === [] && $model instanceof ClassType && $this->isLocalScope($model, $method)) {
+            return [$class];
+        }
+
+        $returned = $returnTypes === [] ? null : Type::union(...$returnTypes);
+
+        return match (true) {
+            $returned === null, $returned instanceof MixedType => null,
+            $returned instanceof ClassType && (is_a($returned->resolved(), Builder::class, true) || is_a($returned->resolved(), QueryBuilder::class, true)) => [$class],
+            default => $returnTypes,
+        };
+    }
+
+    protected function isLocalScope(ClassType $model, string $method): bool
+    {
+        if (! is_a($model->value, Model::class, true)) {
+            return false;
+        }
+
+        $reflection = $this->reflectClass($model);
+
+        return $reflection->hasMethod('scope'.ucfirst($method))
+            || ($reflection->hasMethod($method) && $reflection->getMethod($method)->getAttributes(LocalScope::class) !== []);
+    }
+
+    /**
      * @param  list<TypeContract>  $returnTypes
      */
     protected function saysLittle(array $returnTypes): bool
@@ -533,9 +741,10 @@ class Reflector
     /**
      * What a method's body returns, for one whose declaration doesn't say.
      * Packages are left out: their bodies are written for every app, so they
-     * rarely say more than the declaration does.
+     * rarely say more than the declaration does. A class that calls parent::
+     * builds on that very body, so there it counts.
      */
-    protected function typeFromBody(ReflectionMethod $method): ?TypeContract
+    protected function typeFromBody(ReflectionMethod $method, bool $calledAsParent = false): ?TypeContract
     {
         $path = $method->getFileName();
 
@@ -544,7 +753,7 @@ class Reflector
             return null;
         }
 
-        if ($method->isAbstract() || ! $path || str_contains($path, DIRECTORY_SEPARATOR.'vendor'.DIRECTORY_SEPARATOR)) {
+        if ($method->isAbstract() || ! $path || (Util::isVendorPath($path) && ! $calledAsParent)) {
             return null;
         }
 
@@ -629,12 +838,12 @@ class Reflector
     }
 
     /**
-     * @phpstan-assert-if-true Node\Expr\MethodCall $node
+     * @phpstan-assert-if-true Expr\MethodCall $node
      */
     protected function isCalledOnThis(Node $node): bool
     {
-        return $node instanceof Node\Expr\MethodCall
-            && $node->var instanceof Node\Expr\Variable
+        return $node instanceof Expr\MethodCall
+            && $node->var instanceof Expr\Variable
             && $node->var->name === 'this';
     }
 
@@ -911,7 +1120,7 @@ class Reflector
         if ($returnType instanceof ReflectionUnionType) {
             return Type::union(
                 ...array_map(
-                    fn ($t) => Type::from($t->getName())->nullable($t->allowsNull()),
+                    fn ($t) => $this->returnType($t),
                     $returnType->getTypes(),
                 ),
             );
@@ -948,6 +1157,13 @@ class Reflector
         }
 
         return null;
+    }
+
+    public function documentedReturnType(ReflectionMethod $method): ?TypeContract
+    {
+        $types = $this->parseMethodDocBlock($method, $method->getDeclaringClass());
+
+        return $types === [] ? null : Type::union(...$types);
     }
 
     /**
@@ -990,7 +1206,7 @@ class Reflector
             return [];
         }
 
-        return $this->getDocBlockParser()->parseReturn($docBlock, $node);
+        return $this->getDocBlockParser()->parseReturn($docBlock, $node, $this->argumentType(...));
     }
 
     /**
@@ -1045,19 +1261,12 @@ class Reflector
     protected function macroName(Node $node): ?string
     {
         $name = match (true) {
-            $node instanceof Node\Expr\MethodCall,
-            $node instanceof Node\Expr\NullsafeMethodCall,
-            $node instanceof Node\Expr\StaticCall => $node->name,
+            $node instanceof Expr\MethodCall,
+            $node instanceof Expr\NullsafeMethodCall,
+            $node instanceof Expr\StaticCall => $node->name,
             default => null,
         };
 
         return $name instanceof Node\Identifier ? $name->name : null;
-    }
-
-    protected function getAppBinding($key)
-    {
-        $this->appBindings ??= app()->getBindings();
-
-        return $this->appBindings[$key] ?? null;
     }
 }

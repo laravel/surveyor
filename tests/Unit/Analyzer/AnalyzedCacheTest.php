@@ -30,7 +30,7 @@ function resetCacheDirectory(): void
     $persistProp = $reflection->getProperty('persistToDisk');
     $persistProp->setValue(null, false);
 
-    foreach (['dependencies', 'records', 'current', 'surfaces', 'touched'] as $property) {
+    foreach (['dependencies', 'records', 'current', 'rewritten', 'tables', 'surfaces', 'touched'] as $property) {
         $reflection->getProperty($property)->setValue(null, []);
     }
 
@@ -948,6 +948,26 @@ describe('validity by surface', function () {
         AnalyzedCache::clearMemory();
 
         AnalyzedCache::resolveSurfaceUsing(fn () => 'a-different-surface');
+
+        expect(AnalyzedCache::get($dependent))->toBeNull();
+
+        unlink($dependent);
+        unlink($dependency);
+        cleanupCacheDir($dir);
+    });
+
+    it('drops a dependent when the dependency was analyzed again first and shows something else', function () {
+        $dir = createCacheDir();
+        AnalyzedCache::enableDiskCache($dir);
+
+        [$dependent, $dependency] = dependentPair();
+
+        AnalyzedCache::clearMemory();
+        AnalyzedCache::resolveSurfaceUsing(fn () => null);
+
+        $moved = tap(new Scope, fn ($scope) => $scope->setPath($dependency));
+        $moved->addImplement('Countable');
+        AnalyzedCache::add($dependency, $moved);
 
         expect(AnalyzedCache::get($dependent))->toBeNull();
 

@@ -3,6 +3,8 @@
 namespace Laravel\Surveyor\Analyzed;
 
 use Laravel\Surveyor\Concerns\HasIgnoreMarker;
+use Laravel\Surveyor\Types\ArrayType;
+use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
 use Laravel\Surveyor\Types\Type;
 
@@ -18,6 +20,9 @@ class MethodResult
 
     /** @var array<string, array<string, array>> */
     protected array $validationRules = [];
+
+    /** What the method hands to Inertia::share(), however deep in its body. */
+    protected ?ArrayType $sharedProps = null;
 
     protected bool $modelRelation = false;
 
@@ -42,8 +47,32 @@ class MethodResult
         return $this->validationRules;
     }
 
+    public function sharedProps(): ?ArrayType
+    {
+        return $this->sharedProps;
+    }
+
+    public function addSharedProps(ArrayType $props): void
+    {
+        $known = $this->sharedProps ?? new ArrayType([]);
+        $value = $known->value;
+
+        foreach ($props->value as $key => $type) {
+            $value[$key] = isset($value[$key]) ? Type::either($value[$key], $type) : $type;
+        }
+
+        $this->sharedProps = (new ArrayType($value))->withUnknownKeys($known->hasUnknownKeys() || $props->hasUnknownKeys());
+    }
+
     public function returnType(): TypeContract
     {
+        // The model inspector calls the relation, so it knows more than its body shows.
+        foreach ($this->modelRelation ? $this->returnTypes : [] as ['type' => $type]) {
+            if ($type instanceof ClassType && isset($type->genericTypes()['TRelatedModel'])) {
+                return $type;
+            }
+        }
+
         return Type::returned($this->returnTypes);
     }
 

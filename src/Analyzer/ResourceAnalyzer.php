@@ -9,6 +9,7 @@ use Illuminate\Http\Resources\Json\ResourceCollection;
 use Illuminate\Http\Resources\JsonApi\JsonApiResource;
 use Laravel\Surveyor\Analysis\Scope;
 use Laravel\Surveyor\Analyzed\ClassLikeResult;
+use Laravel\Surveyor\Analyzed\MethodResult;
 use Laravel\Surveyor\Debug\Debug;
 use Laravel\Surveyor\Parser\DocBlockParser;
 use Laravel\Surveyor\Reflector\Reflector;
@@ -161,7 +162,8 @@ class ResourceAnalyzer
             resourceClass: $response->resourceClass,
             data: $response->payload(),
             isCollection: true,
-            wrap: $response->wrap,
+            // Laravel asks the collection for its key, not the resource inside it.
+            wrap: $this->resolveWrapKey(AnonymousResourceCollection::class),
             additional: $response->additional,
             responseClass: AnonymousResourceCollection::class,
             preserveKeys: $this->preservesKeys($response->resourceClass),
@@ -212,6 +214,26 @@ class ResourceAnalyzer
         return collect($types)->every(fn ($type) => $type !== null && Type::is($type, ArrayType::class, ArrayShapeType::class))
             ? $returnType
             : null;
+    }
+
+    /**
+     * A resource's method, which one of its parents in the app may define.
+     */
+    protected function methodOf(string $resource, ClassLikeResult $result, string $name): ?MethodResult
+    {
+        if ($result->hasMethod($name) || ! method_exists($resource, $name)) {
+            return $result->getMethod($name);
+        }
+
+        $declaring = (new ReflectionMethod($resource, $name))->getDeclaringClass();
+
+        if ($declaring->getName() === $resource || ! $declaring->isSubclassOf(JsonResource::class) || str_contains($declaring->getFileName() ?: '', '/vendor/')) {
+            return null;
+        }
+
+        $inherited = $this->analyzer->analyzeClass($declaring->getName())->result();
+
+        return $inherited instanceof ClassLikeResult ? $inherited->getMethod($name) : null;
     }
 
     protected function resolveModelClass(string $resource): ?string
@@ -447,8 +469,8 @@ class ResourceAnalyzer
         }
 
         // 2. Check toAttributes() method return type
-        if ($result->hasMethod('toAttributes')) {
-            $returnType = $result->getMethod('toAttributes')->returnType();
+        if ($method = $this->methodOf($resource, $result, 'toAttributes')) {
+            $returnType = Type::collapseArrays($method->returnType());
 
             if ($returnType instanceof ArrayType) {
                 return $returnType;
@@ -493,8 +515,8 @@ class ResourceAnalyzer
         }
 
         // 2. Check toRelationships() method return type
-        if ($result->hasMethod('toRelationships')) {
-            $returnType = $result->getMethod('toRelationships')->returnType();
+        if ($method = $this->methodOf($resource, $result, 'toRelationships')) {
+            $returnType = $method->returnType();
 
             if ($returnType instanceof ArrayType) {
                 // The method's array shape gives us relationship NAMES as keys; the values

@@ -77,11 +77,16 @@ class UnionType extends AbstractType implements Contracts\CollapsibleType, Contr
 
     protected function collapseArrayType(Collection $types, Closure $combine)
     {
+        if ($types->every(fn ($type) => $type->isKnownEmpty())) {
+            return $types->first()->nullable($types->contains(fn ($type) => $type->isNullable()));
+        }
+
         $dataKeys = $types->map(fn ($type) => array_keys($type->value));
         $requiredKeys = array_values(array_intersect(...$dataKeys->all()));
 
         $newData = [];
         $optional = [];
+        $nullable = $types->contains(fn ($type) => $type->isNullable());
 
         foreach ($types as $type) {
             foreach ($type->value as $key => $value) {
@@ -96,7 +101,9 @@ class UnionType extends AbstractType implements Contracts\CollapsibleType, Contr
             $newData[$key] = $combine(...$value)->optional($optional[$key]);
         }
 
-        return Type::array($newData);
+        $merged = (new ArrayType($newData))->nullable($nullable);
+
+        return $types->contains(fn ($type) => $type->hasUnknownKeys()) ? $merged->withUnknownKeys() : $merged;
     }
 
     public function id(): string

@@ -5,25 +5,30 @@ namespace Laravel\Surveyor\NodeResolvers\Expr;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Response as ResponseFacade;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule as ValidationRule;
 use Illuminate\Validation\Rules\Enum as EnumRule;
 use Illuminate\Validation\Rules\In as InRule;
 use Laravel\Surveyor\Analysis\Condition;
+use Laravel\Surveyor\Analyzed\MethodResult;
 use Laravel\Surveyor\Analyzer\ModelAnalyzer;
 use Laravel\Surveyor\Analyzer\ResourceAnalyzer;
 use Laravel\Surveyor\NodeResolvers\AbstractResolver;
 use Laravel\Surveyor\NodeResolvers\Shared\AddsValidationRules;
 use Laravel\Surveyor\NodeResolvers\Shared\ResolvesArraySubsets;
-use Laravel\Surveyor\NodeResolvers\Shared\ResolvesClosureReturnTypes;
+use Laravel\Surveyor\NodeResolvers\Shared\ResolvesCollectionCalls;
 use Laravel\Surveyor\NodeResolvers\Shared\ResolvesEloquentAttributes;
+use Laravel\Surveyor\NodeResolvers\Shared\ResolvesJsonResponses;
 use Laravel\Surveyor\NodeResolvers\Shared\ResolvesWrappedResources;
 use Laravel\Surveyor\Support\Util;
 use Laravel\Surveyor\Types\ArrayType;
+use Laravel\Surveyor\Types\CallableType;
 use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\MultiType;
 use Laravel\Surveyor\Types\Entities\InertiaProp;
 use Laravel\Surveyor\Types\Entities\InertiaRender;
+use Laravel\Surveyor\Types\Entities\JsonApiResourceResponse;
 use Laravel\Surveyor\Types\Entities\ResourceResponse;
 use Laravel\Surveyor\Types\Entities\View;
 use Laravel\Surveyor\Types\StringType;
@@ -35,7 +40,7 @@ use Throwable;
 
 class StaticCall extends AbstractResolver
 {
-    use AddsValidationRules, ResolvesArraySubsets, ResolvesClosureReturnTypes, ResolvesEloquentAttributes, ResolvesWrappedResources;
+    use AddsValidationRules, ResolvesArraySubsets, ResolvesCollectionCalls, ResolvesEloquentAttributes, ResolvesJsonResponses, ResolvesWrappedResources;
 
     public function resolve(Node\Expr\StaticCall $node)
     {
@@ -78,7 +83,7 @@ class StaticCall extends AbstractResolver
 
                 $returnTypes = array_merge(
                     $returnTypes,
-                    $this->reflector->methodReturnType($class, $methodName, $node),
+                    $this->readingArguments($node, fn () => $this->reflector->methodReturnType($class, $methodName, $node)),
                 );
             }
 
@@ -87,6 +92,12 @@ class StaticCall extends AbstractResolver
 
         if ($class instanceof Condition) {
             $class = $class->type;
+        }
+
+        $method = $method instanceof StringType ? $method->value : $method;
+
+        if (! $class instanceof ClassType || ! is_string($method)) {
+            return Type::mixed();
         }
 
         if (is_string($method) && $this->isAttributeFactory($class, $method)) {
@@ -102,8 +113,16 @@ class StaticCall extends AbstractResolver
             }
         }
 
+        if ($method === 'json' && $class instanceof ClassType && $class->value === ResponseFacade::class && ! $node->isFirstClassCallable()) {
+            return $this->jsonResponseFrom($node->getArgs());
+        }
+
         if ($method === 'toArray' && $shape = $this->wrappedModelArray($node)) {
             return $shape;
+        }
+
+        if ($plucked = $this->resolveQueryCall($class, $method, $node)) {
+            return $plucked;
         }
 
         $entityReturnTypes = $this->handleEntities($class, $method, $node);
@@ -111,14 +130,14 @@ class StaticCall extends AbstractResolver
         if ($class instanceof ClassType && $this->entitiesFullyDescribeReturnType($class, $method, $entityReturnTypes)) {
             $described = Type::union(...$entityReturnTypes);
 
-            return $described instanceof ResourceResponse && isset($node->getArgs()[0])
+            return ($described instanceof ResourceResponse || $described instanceof JsonApiResourceResponse) && isset($node->getArgs()[0])
                 ? $this->carryAbsence($described, $this->from($node->getArgs()[0]->value))
                 : $described;
         }
 
         $returnTypes = array_merge(
             $entityReturnTypes,
-            $this->reflector->methodReturnType($class, $method, $node),
+            $this->readingArguments($node, fn () => $this->reflector->methodReturnType($class, $method, $node)),
         );
 
         return Type::union(...$returnTypes);
@@ -149,7 +168,7 @@ class StaticCall extends AbstractResolver
         $macroResolution = $this->from($node->args[1]->value);
 
         if (Type::is($macroName, StringType::class) && $macroName->value !== null) {
-            $this->scope->addMacro($class->value, $macroName->value, $macroResolution);
+            $this->scope->addMacro($class->value, $macroName->value, $macroResolution instanceof CallableType ? $macroResolution->returnType : $macroResolution);
         }
     }
 
@@ -234,6 +253,12 @@ class StaticCall extends AbstractResolver
             ];
         }
 
+        if (in_array($method, ['share', 'shareOnce'], true)) {
+            $this->rememberSharedProps($method, $node);
+
+            return [];
+        }
+
         $propClass = match ($method) {
             'defer' => 'Inertia\\DeferProp',
             'optional' => 'Inertia\\OptionalProp',
@@ -260,6 +285,39 @@ class StaticCall extends AbstractResolver
         }
 
         return [];
+    }
+
+    protected function rememberSharedProps(string $method, Node\Expr\StaticCall $node): void
+    {
+        for ($scope = $this->scope; $scope !== null; $scope = $scope->parent()) {
+            if ($scope->result() instanceof MethodResult) {
+                break;
+            }
+        }
+
+        if ($scope === null || $node->getArgs() === []) {
+            return;
+        }
+
+        [$first, $second] = [...$node->getArgs(), null];
+        $props = $this->from($first->value);
+
+        if ($props instanceof StringType && $props->value !== null) {
+            $value = $second === null ? Type::null() : $this->from($second->value);
+
+            if ($method === 'shareOnce') {
+                $value = new InertiaProp('Inertia\\OnceProp', $this->resolveClosureReturnType($second->value) ?? Type::mixed());
+            }
+
+            // Inertia reads a dotted name as a path.
+            foreach (array_reverse(explode('.', $props->value)) as $key) {
+                $value = new ArrayType([$key => $value]);
+            }
+
+            $props = $value;
+        }
+
+        $scope->result()->addSharedProps($props instanceof ArrayType ? $props : (new ArrayType([]))->withUnknownKeys());
     }
 
     protected function handleViewEntity(string $method, Node\Expr\StaticCall $node): array
@@ -291,6 +349,10 @@ class StaticCall extends AbstractResolver
             }
 
             if ($type instanceof StringType) {
+                if ($type->value === null) {
+                    continue;
+                }
+
                 if (Util::isClassOrInterface($type->value)) {
                     return new ClassType($type->value);
                 }

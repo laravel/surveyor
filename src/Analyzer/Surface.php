@@ -120,6 +120,7 @@ class Surface
             'extends '.implode(',', $result->extends()),
             'implements '.implode(',', $result->implements()),
             'arrayable '.var_export($result->isArrayable(), true),
+            'unknown columns '.var_export($result->hasUnknownColumns(), true),
         ];
 
         $lines[] = 'class ignore'.static::ignoreState($result);
@@ -133,6 +134,7 @@ class Surface
                 .' doc='.var_export($property->fromDocBlock, true)
                 .' attribute='.var_export($property->modelAttribute, true)
                 .' relation='.var_export($property->modelRelation, true)
+                .' column='.static::describe($property->column?->type)
                 .' readonly='.var_export($property->readOnly, true)
                 .' writeonly='.var_export($property->writeOnly, true)
                 .static::ignoreState($property);

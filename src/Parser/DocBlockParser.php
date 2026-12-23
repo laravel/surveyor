@@ -2,9 +2,11 @@
 
 namespace Laravel\Surveyor\Parser;
 
+use Closure;
 use Illuminate\Support\Arr;
 use Laravel\Surveyor\Analysis\Scope;
 use Laravel\Surveyor\Resolvers\DocBlockResolver;
+use Laravel\Surveyor\Support\Iterables;
 use Laravel\Surveyor\Types\ArrayShapeType;
 use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
@@ -13,12 +15,21 @@ use Laravel\Surveyor\Types\TemplateTagType;
 use Laravel\Surveyor\Types\Type;
 use Laravel\Surveyor\Types\UnionType;
 // use Laravel\Surveyor\Types\Type as RangerType;
+use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\CallLike;
 use PHPStan\PhpDocParser\Ast\PhpDoc\ExtendsTagValueNode;
 use PHPStan\PhpDocParser\Ast\PhpDoc\MixinTagValueNode;
 use PHPStan\PhpDocParser\Ast\PhpDoc\PhpDocNode;
 use PHPStan\PhpDocParser\Ast\PhpDoc\TemplateTagValueNode;
+use PHPStan\PhpDocParser\Ast\PhpDoc\TypeAliasImportTagValueNode;
+use PHPStan\PhpDocParser\Ast\PhpDoc\TypeAliasTagValueNode;
 use PHPStan\PhpDocParser\Ast\PhpDoc\UsesTagValueNode;
+use PHPStan\PhpDocParser\Ast\Type\CallableTypeNode;
+use PHPStan\PhpDocParser\Ast\Type\GenericTypeNode;
+use PHPStan\PhpDocParser\Ast\Type\IdentifierTypeNode;
+use PHPStan\PhpDocParser\Ast\Type\NullableTypeNode;
+use PHPStan\PhpDocParser\Ast\Type\TypeNode;
+use PHPStan\PhpDocParser\Ast\Type\UnionTypeNode;
 use PHPStan\PhpDocParser\Lexer\Lexer;
 use PHPStan\PhpDocParser\Parser\ConstExprParser;
 use PHPStan\PhpDocParser\Parser\PhpDocParser;
@@ -56,7 +67,10 @@ class DocBlockParser
         $this->scope = $scope;
     }
 
-    public function parseReturn(string $docBlock, ?CallLike $node = null): array
+    /**
+     * @param  Closure(CallLike, Expr, list<TypeContract>|null=): ?TypeContract|null  $argumentType
+     */
+    public function parseReturn(string $docBlock, ?CallLike $node = null, ?Closure $argumentType = null): array
     {
         $this->node = $node;
         $this->parse($docBlock);
@@ -75,6 +89,8 @@ class DocBlockParser
 
         $previousTags = $this->scope->getTemplateTags();
         $this->scope->setTemplateTags([...$previousTags, ...$this->omittedArgumentTemplates($methodTemplates, $node)]);
+        $given = $argumentType === null ? [] : $this->givenArgumentTemplates($methodTemplates, $node, $argumentType);
+        $this->scope->setTemplateTags([...$given, ...$this->scope->getTemplateTags()]);
 
         try {
             return array_map(
@@ -125,6 +141,150 @@ class DocBlockParser
     }
 
     /**
+     * A method template tied to a parameter takes the type of the argument
+     * given for it, or of what it returns when the parameter is a callback.
+     *
+     * @param  list<string>  $methodTemplates
+     * @param  Closure(CallLike, Expr, list<TypeContract>|null=): ?TypeContract  $argumentType
+     * @return list<TemplateTagType>
+     */
+    protected function givenArgumentTemplates(array $methodTemplates, ?CallLike $node, Closure $argumentType): array
+    {
+        if ($node === null || $node->isFirstClassCallable()) {
+            return [];
+        }
+
+        $parsed = $this->parsed;
+        $templateNames = [...$methodTemplates, ...array_map(fn ($tag) => $tag->name, $this->scope->getTemplateTags())];
+        $bound = [];
+
+        foreach (array_values($parsed->getParamTagValues()) as $index => $param) {
+            $argument = $this->argumentFor($node, ltrim($param->parameterName, '$'), $index);
+
+            if ($argument === null) {
+                continue;
+            }
+
+            foreach ($this->alternatives($param->type) as $expected) {
+                $positions = $this->templatesNamedBy($expected, $methodTemplates);
+
+                if ($positions === []) {
+                    continue;
+                }
+
+                $calledWith = $expected instanceof CallableTypeNode
+                    ? array_map(fn ($parameter) => $this->withoutUnboundTemplates($this->resolve($parameter->type), $templateNames) ?? Type::mixed(), $expected->parameters)
+                    : null;
+
+                $type = $argumentType($node, $argument, $calledWith);
+
+                // Reading an argument can parse other docblocks along the way.
+                $this->parsed = $parsed;
+                $this->node = $node;
+
+                $types = $expected instanceof GenericTypeNode ? $this->genericsOf($type, $expected) : array_map(fn () => $type, $positions);
+                $matched = array_filter(array_map(fn ($position) => $types[$position] ?? null, array_flip($positions)));
+
+                foreach ($matched as $name => $match) {
+                    $bound[$name][] = Iterables::widen($match);
+                }
+
+                if ($matched !== []) {
+                    break;
+                }
+            }
+        }
+
+        return array_values(array_map(
+            fn ($name, $types) => new TemplateTagType($name, Type::either(...$types), null, null, null),
+            array_keys($bound),
+            $bound,
+        ));
+    }
+
+    protected function argumentFor(CallLike $node, string $name, int $index): ?Expr
+    {
+        foreach ($node->getArgs() as $position => $arg) {
+            if ($arg->unpack) {
+                return null;
+            }
+
+            if ($arg->name?->toString() === $name || ($arg->name === null && $position === $index)) {
+                return $arg->value;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @return list<TypeNode>
+     */
+    protected function alternatives(TypeNode $type): array
+    {
+        $types = match (true) {
+            $type instanceof NullableTypeNode => [$type->type],
+            $type instanceof UnionTypeNode => array_merge(...array_map($this->alternatives(...), $type->types)),
+            default => [$type],
+        };
+
+        // A callback also fits a bare template, but only its own type says that it gets called.
+        usort($types, fn ($a, $b) => $b instanceof CallableTypeNode <=> $a instanceof CallableTypeNode);
+
+        return $types;
+    }
+
+    /**
+     * The templates a type names, by their position in it.
+     *
+     * @param  list<string>  $templates
+     * @return array<int, string>
+     */
+    protected function templatesNamedBy(TypeNode $type, array $templates): array
+    {
+        $named = match (true) {
+            $type instanceof CallableTypeNode => $this->alternatives($type->returnType),
+            $type instanceof GenericTypeNode => $type->genericTypes,
+            default => [$type],
+        };
+
+        $names = array_map(fn ($candidate) => $candidate instanceof IdentifierTypeNode ? $candidate->name : null, $named);
+
+        return array_unique(array_filter($names, fn ($name) => in_array($name, $templates, true)));
+    }
+
+    /**
+     * What an argument has in the positions of an expected generic type.
+     *
+     * @return array<int, TypeContract>
+     */
+    protected function genericsOf(?TypeContract $argument, GenericTypeNode $expected): array
+    {
+        $name = $expected->type->name;
+
+        if ($name === 'class-string') {
+            return $argument instanceof ClassType && $argument->isClassString() ? [new ClassType($argument->value)] : [];
+        }
+
+        if (in_array($name, ['array', 'non-empty-array', 'list', 'non-empty-list', 'iterable'], true)) {
+            $parts = Iterables::parts($argument) ?? [];
+
+            return count($expected->genericTypes) === 1 ? array_slice($parts, 1) : $parts;
+        }
+
+        if (! $argument instanceof ClassType || $argument->isClassString()) {
+            return [];
+        }
+
+        $class = $this->resolve($expected->type);
+
+        // A subclass may order its generics differently, but Laravel's own follow their parent's.
+        return $class instanceof ClassType && is_a($argument->resolved(), $class->resolved(), true)
+            ? array_values($argument->genericTypes())
+            : [];
+    }
+
+    /**
      * Template names that nothing bound would otherwise read as string literals.
      *
      * @param  list<string>  $templateNames
@@ -136,10 +296,9 @@ class DocBlockParser
         }
 
         if ($type instanceof UnionType) {
-            return Type::union(...array_map(
-                fn ($member) => $this->withoutUnboundTemplates($member, $templateNames),
-                $type->types,
-            ));
+            $members = array_map(fn ($member) => $this->withoutUnboundTemplates($member, $templateNames), $type->types);
+
+            return $type->isOpen() ? Type::either(...$members) : Type::union(...$members);
         }
 
         if ($type instanceof ClassType && count($type->genericTypes()) > 0) {
@@ -325,6 +484,37 @@ class DocBlockParser
         $this->parse($docBlock);
 
         return array_map(fn ($tag) => $tag->name, $this->templateTagValues());
+    }
+
+    /**
+     * The type @phpstan-type or @phpstan-import-type gives a name, read in the
+     * scope in hand. An import answers with the class to ask and its name there.
+     *
+     * @return TypeContract|array{0: string, 1: string}|null
+     */
+    public function parseTypeAlias(string $docBlock, string $name): TypeContract|array|null
+    {
+        [$parsed, $node] = [$this->parsed ?? null, $this->node];
+
+        try {
+            foreach ($this->parse($docBlock)->getTags() as $tag) {
+                if ($tag->value instanceof TypeAliasTagValueNode && $tag->value->alias === $name) {
+                    return $this->resolve($tag->value->type);
+                }
+
+                if ($tag->value instanceof TypeAliasImportTagValueNode && ($tag->value->importedAs ?? $tag->value->importedAlias) === $name) {
+                    return [$tag->value->importedFrom->name, $tag->value->importedAlias];
+                }
+            }
+
+            return null;
+        } finally {
+            if ($parsed !== null) {
+                $this->parsed = $parsed;
+            }
+
+            $this->node = $node;
+        }
     }
 
     protected function parse(string $docBlock): PhpDocNode

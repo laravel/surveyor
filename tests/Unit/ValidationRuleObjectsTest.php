@@ -39,6 +39,7 @@ class RuleObjectRequest extends FormRequest
             "size" => ["required", Rule::in(["sm", "lg"])],
             "avatar" => ["nullable", File::image()],
             "name" => ["required", Rule::unique("users", "name")],
+            "team" => ["required", Rule::exists("teams", "id")],
         ];
     }
 }
@@ -49,5 +50,6 @@ class RuleObjectRequest extends FormRequest
     expect($rules['status'][1][0])->toBeInstanceOf(Enum::class);
     expect($rules['size'][1])->toBe(['In', ['sm', 'lg']]);
     expect($rules['avatar'][1][0])->toBeIn(['File', 'Image']);
-    expect($rules['name'])->toHaveCount(1);
+    expect($rules['name'][1][0])->toBe('Unique');
+    expect($rules['team'][1][0])->toBe('Exists');
 });

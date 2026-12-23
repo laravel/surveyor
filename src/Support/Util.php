@@ -2,6 +2,7 @@
 
 namespace Laravel\Surveyor\Support;
 
+use Composer\Autoload\ClassLoader;
 use Illuminate\Support\Facades\Facade;
 use Laravel\Surveyor\Analysis\Scope;
 use ReflectionClass;
@@ -20,6 +21,10 @@ class Util
 
     protected static function determineIsClassOrInterface(string $value): bool
     {
+        if (trim($value, '\\') === '') {
+            return false;
+        }
+
         // Anything already loaded can be checked without the autoloader.
         if (self::isDeclared($value, false)) {
             return self::isSpelledLikeItsDeclaration($value);
@@ -34,7 +39,29 @@ class Util
             return false;
         }
 
+        if (self::wouldReloadFile($value)) {
+            return false;
+        }
+
         return self::isDeclared($value, true) && self::isSpelledLikeItsDeclaration($value);
+    }
+
+    /**
+     * A file of functions can sit where Composer expects a class of the same
+     * name. Once loaded it has shown there is no such class, and loading it
+     * again would declare its functions twice.
+     */
+    protected static function wouldReloadFile(string $class): bool
+    {
+        foreach (ClassLoader::getRegisteredLoaders() as $loader) {
+            $file = $loader->findFile(ltrim($class, '\\'));
+
+            if ($file !== false) {
+                return in_array(realpath($file), get_included_files(), true);
+            }
+        }
+
+        return false;
     }
 
     protected static function isDeclared(string $value, bool $autoload): bool
@@ -69,6 +96,11 @@ class Util
         // is still a class reference. A name that matches only once case is
         // ignored is not: that is an ordinary string colliding with a class.
         return strcasecmp($value, $declared) !== 0 && strcasecmp($value, $short) !== 0;
+    }
+
+    public static function isVendorPath(string $path): bool
+    {
+        return str_contains($path, DIRECTORY_SEPARATOR.'vendor'.DIRECTORY_SEPARATOR);
     }
 
     public static function resolveValidClass(string $value, Scope $scope): string
