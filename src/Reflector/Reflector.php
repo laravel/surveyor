@@ -421,7 +421,8 @@ class Reflector
             return (new ClassType(Collection::class))->setGenericTypes([Type::int(), $property->type->valueType]);
         }
 
-        return $property?->type;
+        // Reading the property gives the column, and only JSON prefers the relation.
+        return $property?->column->type ?? $property?->type;
     }
 
     protected function inheritsUntypedResource(ReflectionClass $reflection): bool
@@ -514,14 +515,17 @@ class Reflector
             if ($methodReflection !== null) {
                 $method = $methodReflection->getName();
 
-                if ($methodReflection->hasReturnType()) {
-                    $returnTypes[] = $this->returnType($methodReflection->getReturnType());
+                $documented = $this->parseMethodDocBlock($methodReflection, $reflection, $node);
+                $native = $methodReflection->getReturnType();
+                $receiver = $this->scope->getReceiverType();
+
+                if ($documented === [] && $receiver && $native instanceof ReflectionNamedType && $native->getName() === 'static') {
+                    $returnTypes[] = (clone $receiver)->nullable($native->allowsNull());
+                } elseif ($native !== null) {
+                    $returnTypes[] = $this->returnType($native);
                 }
 
-                array_push(
-                    $returnTypes,
-                    ...$this->parseMethodDocBlock($methodReflection, $reflection, $node)
-                );
+                array_push($returnTypes, ...$documented);
             }
 
             if ($reflection->getDocComment()) {
@@ -561,7 +565,10 @@ class Reflector
                     }
 
                     if ($mixinReflection->hasMethod($method)) {
-                        array_push($returnTypes, ...$this->methodReturnType($mixin, $method, $node));
+                        $mixed = $this->methodReturnType($mixin, $method, $node);
+                        $returnsSelf = count($mixed) === 1 && $mixed[0]->id() === $mixin->id() && $this->staysInChain($reflection);
+
+                        array_push($returnTypes, ...($returnsSelf ? [$class instanceof ClassType ? clone $class : new ClassType($className)] : $mixed));
                         break;
                     }
                 }
@@ -738,6 +745,28 @@ class Reflector
             $returned instanceof ClassType && (is_a($returned->resolved(), Builder::class, true) || is_a($returned->resolved(), QueryBuilder::class, true)) => [$class],
             default => $returnTypes,
         };
+    }
+
+    /**
+     * Whether a class that passes unknown calls on hands itself back when the
+     * object behind it returns itself, as a decorated query does.
+     */
+    protected function staysInChain(ReflectionClass $class): bool
+    {
+        if (! $class->hasMethod('__call')) {
+            return false;
+        }
+
+        $forward = $class->getMethod('__call');
+        $lines = $forward->getFileName() ? file($forward->getFileName()) : false;
+
+        if ($lines === false) {
+            return false;
+        }
+
+        $body = implode('', array_slice($lines, $forward->getStartLine() - 1, $forward->getEndLine() - $forward->getStartLine() + 1));
+
+        return preg_match('/\breturn \$this;|->forwardDecoratedCallTo\(/', $body) === 1;
     }
 
     protected function isLocalScope(ClassType $model, string $method): bool

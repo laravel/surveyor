@@ -140,7 +140,7 @@ trait ResolvesMethodCalls
         }
 
         $returned = Type::union(
-            ...$this->readingArguments($node, fn () => $this->reflector->methodReturnType($var, $methodName->value, $node)),
+            ...$this->readingArguments($node, fn () => $this->reflector->methodReturnType($var, Paginators::methodBehind($methodName->value), $node)),
         );
 
         return $this->keepReceiver($var, $returned);
