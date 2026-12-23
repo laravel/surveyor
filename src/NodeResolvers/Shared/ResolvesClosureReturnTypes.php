@@ -85,8 +85,9 @@ trait ResolvesClosureReturnTypes
     protected function fitsWithin(TypeContract $given, TypeContract $hint): bool
     {
         return $given instanceof UnionType
-            ? collect($given->types)->every(fn ($member) => $member->isMoreSpecificThan($hint))
-            : $given->isMoreSpecificThan($hint);
+            ? collect($given->types)->every(fn ($member) => $this->fitsWithin($member, $hint))
+            : $given->isMoreSpecificThan($hint) || ($given instanceof ClassType && $hint instanceof ClassType
+                && $given->resolved() === $hint->resolved() && ($given->columns() !== null || $given->assigned() !== []));
     }
 
     /**

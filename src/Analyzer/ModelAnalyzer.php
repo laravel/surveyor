@@ -305,10 +305,18 @@ class ModelAnalyzer
      */
     public function differences(ClassType $model): array
     {
-        $extra = $model->assigned();
         $columns = $model->columns();
+        $extra = $relations = [];
 
-        if ($columns === null) {
+        foreach ($model->assigned() as $name => $type) {
+            if (method_exists($model->resolved(), $name)) {
+                $relations[$model->resolved()::$snakeAttributes ? Str::snake($name) : $name] = $type;
+            } else {
+                $extra[$name] = $type;
+            }
+        }
+
+        if ($columns === null && $relations === []) {
             return ['missing' => [], 'extra' => $extra];
         }
 
@@ -326,11 +334,19 @@ class ModelAnalyzer
             return ['missing' => [], 'extra' => $extra];
         }
 
+        $relations = array_diff_key($relations, array_flip($instance->getHidden()));
+        $extra = [...$extra, ...$relations];
+
+        // The model's own type has these relations whole.
+        if ($columns === null) {
+            return ['missing' => array_keys($relations), 'extra' => $extra];
+        }
+
         $names = array_column($table, 'name');
         $sent = $instance->getVisible() === [] ? $names : array_intersect($names, $instance->getVisible());
 
         return [
-            'missing' => array_values(array_diff($sent, $instance->getHidden(), $columns, array_keys($extra))),
+            'missing' => array_values(array_unique([...array_diff($sent, $instance->getHidden(), $columns, array_keys($extra)), ...array_keys($relations)])),
             'extra' => [...array_fill_keys(array_diff($columns, $names), Type::mixed()), ...$extra],
         ];
     }

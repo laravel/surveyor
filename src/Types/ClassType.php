@@ -60,6 +60,10 @@ class ClassType extends AbstractType implements Contracts\Type
      */
     public function withColumns(?array $columns): static
     {
+        if ($columns === $this->columns) {
+            return $this;
+        }
+
         $copy = clone $this;
         $copy->columns = $columns;
 
@@ -91,6 +95,30 @@ class ClassType extends AbstractType implements Contracts\Type
     public function assigned(): array
     {
         return $this->assigned;
+    }
+
+    /**
+     * The type as a declaration would name it, without what was loaded or assigned.
+     */
+    public function asDeclared(): static
+    {
+        $copy = clone $this;
+        $copy->columns = null;
+        $copy->assigned = [];
+        $copy->genericTypes = array_map(fn ($type) => $type instanceof self ? $type->asDeclared() : $type, $this->genericTypes);
+
+        return $copy;
+    }
+
+    /**
+     * The same model with only its own attributes.
+     */
+    public function withoutRelations(): static
+    {
+        $copy = clone $this;
+        $copy->assigned = array_filter($this->assigned, fn (string $name) => ! method_exists($this->resolved(), $name), ARRAY_FILTER_USE_KEY);
+
+        return $copy;
     }
 
     protected bool $classString = false;

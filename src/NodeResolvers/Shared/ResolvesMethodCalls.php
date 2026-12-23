@@ -10,6 +10,7 @@ use Laravel\Surveyor\Analysis\Condition;
 use Laravel\Surveyor\Analyzer\ModelAnalyzer;
 use Laravel\Surveyor\Concerns\LazilyLoadsDependencies;
 use Laravel\Surveyor\Support\Paginators;
+use Laravel\Surveyor\Types\ArrayType;
 use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
 use Laravel\Surveyor\Types\Entities\InertiaProp;
@@ -128,7 +129,11 @@ trait ResolvesMethodCalls
 
         if (in_array($methodName->value, ['toArray', 'attributesToArray'], true) && is_subclass_of($var->resolved(), Model::class)
             && $shape = app(ModelAnalyzer::class)->serializedShape($var->resolved(), withRelations: $methodName->value === 'toArray')) {
-            return $shape;
+            ['missing' => $missing, 'extra' => $extra] = app(ModelAnalyzer::class)->differences(
+                $methodName->value === 'toArray' ? $var : $var->withoutRelations(),
+            );
+
+            return (new ArrayType([...array_diff_key($shape->value, array_flip($missing)), ...$extra]))->withUnknownKeys($shape->hasUnknownKeys());
         }
 
         // The contract only says mixed, but holding the lock hands back what the callback returns.
@@ -153,7 +158,12 @@ trait ResolvesMethodCalls
             ...$this->readingArguments($node, fn () => $this->reflector->methodReturnType($var, Paginators::methodBehind($methodName->value), $node)),
         );
 
-        return $this->withSelectedColumns($var, $methodName->value, $node, $this->keepReceiver($var, $returned));
+        return $this->withLoadedRelations(
+            $var,
+            $methodName->value,
+            $node,
+            $this->withSelectedColumns($var, $methodName->value, $node, $this->keepReceiver($var, $returned)),
+        );
     }
 
     /**
