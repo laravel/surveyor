@@ -3,6 +3,7 @@
 namespace Laravel\Surveyor\Analyzer;
 
 use Laravel\Surveyor\Analysis\Scope;
+use Laravel\Surveyor\Parser\Outline;
 use RuntimeException;
 use Throwable;
 
@@ -15,7 +16,7 @@ class AnalyzedCache
      * class changes, so an upgrade reads its own entries and not ones left by
      * a version whose objects no longer unserialize cleanly.
      */
-    public const SCHEMA = 10;
+    public const SCHEMA = 11;
 
     protected static array $cached = [];
 
@@ -29,9 +30,10 @@ class AnalyzedCache
 
     /**
      * Dependencies collected for each analysis currently on the stack. The
-     * innermost frame belongs to the file being analyzed right now.
+     * innermost frame belongs to the file being analyzed right now. False marks
+     * a file of which only the outline was read.
      *
-     * @var list<array<string, true>>
+     * @var list<array<string, bool>>
      */
     protected static array $frames = [];
 
@@ -75,9 +77,12 @@ class AnalyzedCache
      * as a closure rather than direct edges so a cache entry can be validated
      * by stat'ing a flat list, without walking the graph.
      *
-     * @var array<string, array<string, true>>
+     * @var array<string, array<string, bool>>
      */
     protected static array $dependencies = [];
+
+    /** @var array<string, array{mtime: int|null, outline: array{scope: Scope, hash: string}|null}> */
+    protected static array $outlines = [];
 
     /** @var array<string, int|null> */
     protected static array $modifiedTimes = [];
@@ -104,7 +109,7 @@ class AnalyzedCache
      * enough to read while deciding whether the entry still holds, which is
      * the point of keeping it out of the entry itself.
      *
-     * @var array<string, array{schema: int, mtime: int, surface: string, dependencies: list<array{path: string, mtime: int, surface: string|null}>, table?: array{connection: string|null, name: string, hash: string|null}|null}|false>
+     * @var array<string, array{schema: int, mtime: int, surface: string, dependencies: list<array{path: string, mtime: int, surface: string|null, outline: bool}>, table?: array{connection: string|null, name: string, hash: string|null}|null}|false>
      */
     protected static array $records = [];
 
@@ -152,13 +157,43 @@ class AnalyzedCache
      * surface of each file it names, and a change further down the graph only
      * matters here if it moved one of those surfaces.
      */
-    public static function addDependency(string $path): void
+    public static function addDependency(string $path, bool $outline = false): void
     {
         if (static::$frames === []) {
             return;
         }
 
-        static::$frames[array_key_last(static::$frames)][$path] = true;
+        $frame = array_key_last(static::$frames);
+
+        static::$frames[$frame][$path] = ! $outline || (static::$frames[$frame][$path] ?? false);
+    }
+
+    public static function hasOutline(string $path): bool
+    {
+        return isset(static::$outlines[$path]) && static::$outlines[$path]['mtime'] === static::modifiedTime($path);
+    }
+
+    /**
+     * @param  array{scope: Scope, hash: string}|null  $outline
+     */
+    public static function addOutline(string $path, ?array $outline): void
+    {
+        static::$outlines[$path] = ['mtime' => static::modifiedTime($path), 'outline' => $outline];
+    }
+
+    /**
+     * @return array{scope: Scope, hash: string}|null
+     */
+    public static function outline(string $path): ?array
+    {
+        return static::$outlines[$path]['outline'] ?? null;
+    }
+
+    protected static function outlineHash(string $path): ?string
+    {
+        return static::hasOutline($path)
+            ? static::outline($path)['hash'] ?? null
+            : Outline::of(file_get_contents($path))?->hash;
     }
 
     public static function beginAnalysis(string $path): void
@@ -381,13 +416,13 @@ class AnalyzedCache
     }
 
     /**
-     * The files a path reached, as recorded when it was analyzed.
+     * The files whose analysis a path reached, as recorded when it was analyzed.
      *
      * @return list<string>
      */
     public static function dependenciesOf(string $path): array
     {
-        return array_keys(static::$dependencies[$path] ?? []);
+        return array_keys(array_filter(static::$dependencies[$path] ?? []));
     }
 
     /**
@@ -565,9 +600,9 @@ class AnalyzedCache
 
         $record = static::readRecord($path);
 
-        static::$dependencies[$path] = array_fill_keys(
-            array_column($record['dependencies'] ?? [], 'path'),
-            true,
+        static::$dependencies[$path] = array_map(
+            fn (bool $outline) => ! $outline,
+            array_column($record['dependencies'] ?? [], 'outline', 'path'),
         );
 
         $serialized = $data['scope'];
@@ -588,7 +623,7 @@ class AnalyzedCache
      * whether the change reached its surface. If it did not, every entry that
      * named it still holds, which is the whole point.
      *
-     * @param  array{path: string, mtime: int|null, surface: string|null}  $dependency
+     * @param  array{path: string, mtime: int|null, surface: string|null, outline: bool}  $dependency
      */
     protected static function dependencyStillHolds(array $dependency): bool
     {
@@ -596,6 +631,12 @@ class AnalyzedCache
 
         if ($currentMtime === null) {
             return false;
+        }
+
+        // An outline is read off the file alone, so nothing underneath it counts.
+        if ($dependency['outline']) {
+            return $currentMtime === $dependency['mtime']
+                || ($dependency['surface'] !== null && static::outlineHash($dependency['path']) === $dependency['surface']);
         }
 
         if ($currentMtime === $dependency['mtime']) {
@@ -685,6 +726,7 @@ class AnalyzedCache
         static::$current = [];
         static::$rewritten = [];
         static::$tables = [];
+        static::$outlines = [];
         ModelTable::flush();
     }
 
@@ -720,7 +762,7 @@ class AnalyzedCache
      * written while their frame is still open, so the open frame is the
      * authoritative list.
      *
-     * @return array<string, true>
+     * @return array<string, bool>
      */
     protected static function pendingDependencies(string $path): array
     {
@@ -734,7 +776,7 @@ class AnalyzedCache
     }
 
     /**
-     * @param  array<string, true>  $dependencies
+     * @param  array<string, bool>  $dependencies
      */
     protected static function persistToDisk(string $path, Scope $analyzed, int $mtime, array $dependencies): void
     {
@@ -767,13 +809,13 @@ class AnalyzedCache
      * soon as it changes. Those entries are analyzed again once the cycle
      * closes, and the record written then has the real surfaces.
      *
-     * @param  array<string, true>  $dependencies
+     * @param  array<string, bool>  $dependencies
      */
     protected static function writeRecord(string $path, int $mtime, array $dependencies): void
     {
         $recorded = [];
 
-        foreach (array_keys($dependencies) as $dependency) {
+        foreach ($dependencies as $dependency => $analyzed) {
             $dependencyMtime = static::modifiedTime($dependency);
 
             if ($dependencyMtime === null) {
@@ -783,7 +825,8 @@ class AnalyzedCache
             $recorded[] = [
                 'path' => $dependency,
                 'mtime' => $dependencyMtime,
-                'surface' => static::surfaceHash($dependency),
+                'surface' => $analyzed ? static::surfaceHash($dependency) : static::outlineHash($dependency),
+                'outline' => ! $analyzed,
             ];
         }
 
@@ -805,7 +848,7 @@ class AnalyzedCache
     }
 
     /**
-     * @return array{schema: int, mtime: int, surface: string, dependencies: list<array{path: string, mtime: int, surface: string|null}>, table?: array{connection: string|null, name: string, hash: string|null}|null}|null
+     * @return array{schema: int, mtime: int, surface: string, dependencies: list<array{path: string, mtime: int, surface: string|null, outline: bool}>, table?: array{connection: string|null, name: string, hash: string|null}|null}|null
      */
     protected static function readRecord(string $path): ?array
     {

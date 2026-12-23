@@ -102,6 +102,28 @@ class Analyzer
     }
 
     /**
+     * The scope to resolve a file's names against, for a caller that reads
+     * nothing its methods' bodies say. Costs far less than an analysis, and
+     * can be had while the file is still being analyzed.
+     */
+    public function outline(string $path): ?Scope
+    {
+        if (! AnalyzedCache::hasOutline($path)) {
+            AnalyzedCache::addOutline($path, is_file($path) ? $this->parser->parseOutline($path) : null);
+        }
+
+        $outline = AnalyzedCache::outline($path);
+
+        if ($outline === null) {
+            return $this->analyze($path)->analyzed();
+        }
+
+        AnalyzedCache::addDependency($path, outline: true);
+
+        return $outline['scope'];
+    }
+
+    /**
      * Analyze the members of a cycle again now that it has closed.
      *
      * Each of them ran while another member was still open, so wherever they
