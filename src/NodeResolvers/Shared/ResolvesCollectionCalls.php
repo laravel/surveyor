@@ -26,7 +26,7 @@ use ReflectionMethod;
  */
 trait ResolvesCollectionCalls
 {
-    use ResolvesArraySubsets, ResolvesClosureReturnTypes;
+    use ResolvesArraySubsets, ResolvesClosureReturnTypes, SelectsColumns;
 
     protected function resolveCollectionCall(ClassType $collection, string $method, Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall $node): ?TypeContract
     {

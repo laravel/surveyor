@@ -267,6 +267,34 @@ class ModelAnalyzer
     }
 
     /**
+     * What a model loaded with some columns lacks, and what it has that its table doesn't.
+     *
+     * @return array{missing: list<string>, extra: array<string, TypeContract>}
+     */
+    public function differences(ClassType $model): array
+    {
+        $extra = $model->assigned();
+        $columns = $model->columns();
+
+        if ($columns === null) {
+            return ['missing' => [], 'extra' => $extra];
+        }
+
+        try {
+            $table = collect($this->modelInspector->inspect($model->resolved())['attributes'])->whereNotNull('type');
+        } catch (Throwable) {
+            return ['missing' => [], 'extra' => $extra];
+        }
+
+        $names = $table->pluck('name')->all();
+
+        return [
+            'missing' => $table->where('hidden', false)->pluck('name')->diff([...$columns, ...array_keys($extra)])->values()->all(),
+            'extra' => $names === [] ? $extra : [...array_fill_keys(array_diff($columns, $names), Type::mixed()), ...$extra],
+        ];
+    }
+
+    /**
      * What a many-to-many relation adds to each related model, under the name
      * it goes by: `pivot`, unless the relation renames it.
      *
