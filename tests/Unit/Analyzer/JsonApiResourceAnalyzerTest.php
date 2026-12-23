@@ -6,7 +6,6 @@ use App\Http\Resources\JsonApi\PostApiResource;
 use App\Http\Resources\JsonApi\UserApiResource;
 use App\Http\Resources\PostResource;
 use Illuminate\Http\Resources\JsonApi\JsonApiResource;
-use Laravel\Surveyor\Analyzer\AnalyzedCache;
 use Laravel\Surveyor\Analyzer\Analyzer;
 use Laravel\Surveyor\Analyzer\ResourceAnalyzer;
 use Laravel\Surveyor\Types\ArrayShapeType;
@@ -22,11 +21,11 @@ beforeEach(function () {
         $this->markTestSkipped('JsonApiResource requires Laravel 13+');
     }
 
-    AnalyzedCache::clear();
+    forgetAnalysis();
 });
 
 afterEach(function () {
-    AnalyzedCache::clear();
+    forgetAnalysis();
 });
 
 describe('JSON:API ResourceAnalyzer', function () {

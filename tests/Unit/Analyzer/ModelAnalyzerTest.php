@@ -8,7 +8,6 @@ use App\Support\Dimensions;
 use Illuminate\Database\Eloquent\ModelInspector;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
-use Laravel\Surveyor\Analyzer\AnalyzedCache;
 use Laravel\Surveyor\Analyzer\Analyzer;
 use Laravel\Surveyor\Analyzer\ModelAnalyzer;
 use Laravel\Surveyor\Types\ArrayShapeType;
@@ -22,11 +21,11 @@ use Laravel\Surveyor\Types\UnionType;
 uses()->group('integration');
 
 beforeEach(function () {
-    AnalyzedCache::clear();
+    forgetAnalysis();
 });
 
 afterEach(function () {
-    AnalyzedCache::clear();
+    forgetAnalysis();
 });
 
 describe('ModelAnalyzer relations', function () {

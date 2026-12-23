@@ -1,7 +1,6 @@
 <?php
 
 use App\Models\User;
-use Laravel\Surveyor\Analyzer\AnalyzedCache;
 use Laravel\Surveyor\Analyzer\Analyzer;
 use Laravel\Surveyor\Types\BoolType;
 use Laravel\Surveyor\Types\ClassType;
@@ -12,11 +11,11 @@ use Laravel\Surveyor\Types\UnionType;
 uses()->group('integration');
 
 beforeEach(function () {
-    AnalyzedCache::clear();
+    forgetAnalysis();
 });
 
 afterEach(function () {
-    AnalyzedCache::clear();
+    forgetAnalysis();
 });
 
 function findStringType(Laravel\Surveyor\Types\Contracts\Type $type): ?StringType

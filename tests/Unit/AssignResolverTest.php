@@ -1,17 +1,16 @@
 <?php
 
-use Laravel\Surveyor\Analyzer\AnalyzedCache;
 use Laravel\Surveyor\Analyzer\Analyzer;
 use Laravel\Surveyor\Types\IntType;
 
 uses()->group('integration');
 
 beforeEach(function () {
-    AnalyzedCache::clear();
+    forgetAnalysis();
 });
 
 afterEach(function () {
-    AnalyzedCache::clear();
+    forgetAnalysis();
 });
 
 describe('array dim', function () {

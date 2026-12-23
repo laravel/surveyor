@@ -1,12 +1,11 @@
 <?php
 
-use Laravel\Surveyor\Analyzer\AnalyzedCache;
 use Laravel\Surveyor\Analyzer\Analyzer;
 use Laravel\Surveyor\Types\MixedType;
 use Laravel\Surveyor\Types\StringType;
 
-beforeEach(fn () => AnalyzedCache::clear());
-afterEach(fn () => AnalyzedCache::clear());
+beforeEach(fn () => forgetAnalysis());
+afterEach(fn () => forgetAnalysis());
 
 it('resolves config()->string() to string', function () {
     $fixture = createPhpFixture('

@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Laravel\Surveyor\Analyzer\AnalyzedCache;
 use Laravel\Surveyor\Analyzer\Analyzer;
 use Laravel\Surveyor\Parser\Parser;
 use Laravel\Surveyor\SurveyorServiceProvider;
@@ -45,6 +46,34 @@ uses(TestCase::class)
 | global functions to help you to reduce the amount of code duplication.
 |
 */
+
+/**
+ * Forget what earlier tests analyzed, except the files in vendor/: they are the
+ * same for every test and slow to read again. CI forgets those too, so a result
+ * that only holds on a warm cache still fails there.
+ */
+function forgetAnalysis(): void
+{
+    if (getenv('CI') !== false) {
+        AnalyzedCache::clear();
+
+        return;
+    }
+
+    (function () {
+        $vendor = dirname(__DIR__).'/vendor/';
+        $kept = array_map(
+            fn (array $entries) => array_filter($entries, fn ($path) => str_starts_with((string) $path, $vendor), ARRAY_FILTER_USE_KEY),
+            ['cached' => static::$cached, 'fileTimes' => static::$fileTimes, 'dependencies' => static::$dependencies],
+        );
+
+        static::clear();
+
+        foreach ($kept as $property => $entries) {
+            static::$$property = $entries;
+        }
+    })->bindTo(null, AnalyzedCache::class)();
+}
 
 function analyzeFile(string $path)
 {

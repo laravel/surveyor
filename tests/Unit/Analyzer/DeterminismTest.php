@@ -8,13 +8,13 @@ use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
 uses()->group('integration');
 
 beforeEach(function () {
-    AnalyzedCache::clear();
+    forgetAnalysis();
 
     app()->forgetInstance(Analyzer::class);
 });
 
 afterEach(function () {
-    AnalyzedCache::clear();
+    forgetAnalysis();
 });
 
 function determinismFixture(string $name): string
