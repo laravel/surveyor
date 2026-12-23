@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## v0.4.3 - 2026-12-23
+
+### What's Changed
+
+* Fix types lost in branches, closures and helpers that send a response by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/151
+* Keep what a model's code says when its table can't be read by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/152
+* Read a model's columns from the migrations without a database by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/153
+
+**Full Changelog**: https://github.com/laravel/surveyor/compare/v0.4.2...v0.4.3
+
 ## v0.4.2 - 2026-12-23
 
 ### What's Changed
