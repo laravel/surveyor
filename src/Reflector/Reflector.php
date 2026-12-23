@@ -351,7 +351,7 @@ class Reflector
         // JsonResource documents its $resource as mixed, while each resource says which class it wraps.
         if ($name === 'resource' && $this->inheritsUntypedResource($reflection)) {
             $documented = $reflection->getDocComment()
-                ? $this->getDocBlockParser()->parseProperties($reflection->getDocComment())
+                ? $this->withImportsOf($reflection, fn () => $this->getDocBlockParser()->parseProperties($reflection->getDocComment()))
                 : [];
 
             if (isset($documented[$name])) {
@@ -368,7 +368,7 @@ class Reflector
 
             if (
                 $propertyReflection->getDocComment()
-                && $result = $this->getDocBlockParser()->parseVar($propertyReflection->getDocComment())
+                && $result = $this->withImportsOf($propertyReflection->getDeclaringClass(), fn () => $this->getDocBlockParser()->parseVar($propertyReflection->getDocComment()))
             ) {
                 return $result;
             }
@@ -392,7 +392,7 @@ class Reflector
 
         foreach ($reflections as $ref) {
             if ($ref->getDocComment()) {
-                $result = $this->getDocBlockParser()->parseProperties($ref->getDocComment());
+                $result = $this->withImportsOf($ref, fn () => $this->getDocBlockParser()->parseProperties($ref->getDocComment()));
 
                 if (array_key_exists($name, $result)) {
                     return $result[$name]['type'];
@@ -942,6 +942,35 @@ class Reflector
         }
 
         return $this->getAnalyzer()->outline($file);
+    }
+
+    /**
+     * A docblock names classes as its own file imports them, not as the file that reads it does.
+     *
+     * @template TResult
+     *
+     * @param  ReflectionClass<object>  $class
+     * @param  Closure(): TResult  $read
+     * @return TResult
+     */
+    protected function withImportsOf(ReflectionClass $class, Closure $read): mixed
+    {
+        $file = $class->getFileName();
+
+        if (! $file || ! isset($this->scope) || $this->scope->fullPath() === $file) {
+            return $read();
+        }
+
+        $scope = $this->scope;
+
+        try {
+            $declaring = $this->getAnalyzer()->outline($file);
+            $this->setScope($declaring ?? $scope);
+
+            return $read();
+        } finally {
+            $this->setScope($scope);
+        }
     }
 
     protected function analyzedClassScope(ReflectionClass $class): ?Scope
