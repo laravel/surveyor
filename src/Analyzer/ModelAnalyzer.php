@@ -313,16 +313,25 @@ class ModelAnalyzer
         }
 
         try {
-            $table = collect($this->modelInspector->inspect($model->resolved())['attributes'])->whereNotNull('type');
-        } catch (Throwable) {
+            $instance = new ($model->resolved());
+            ['columns' => $table, 'complete' => $complete] = ModelTable::describe(ModelTable::of($model->resolved()));
+        } catch (Throwable $e) {
+            Debug::error($e, 'Reading the columns a query left out');
+
             return ['missing' => [], 'extra' => $extra];
         }
 
-        $names = $table->pluck('name')->all();
+        // Nothing can be taken out of a type that allows any key.
+        if (! $complete || $table === []) {
+            return ['missing' => [], 'extra' => $extra];
+        }
+
+        $names = array_column($table, 'name');
+        $sent = $instance->getVisible() === [] ? $names : array_intersect($names, $instance->getVisible());
 
         return [
-            'missing' => $table->where('hidden', false)->pluck('name')->diff([...$columns, ...array_keys($extra)])->values()->all(),
-            'extra' => $names === [] ? $extra : [...array_fill_keys(array_diff($columns, $names), Type::mixed()), ...$extra],
+            'missing' => array_values(array_diff($sent, $instance->getHidden(), $columns, array_keys($extra))),
+            'extra' => [...array_fill_keys(array_diff($columns, $names), Type::mixed()), ...$extra],
         ];
     }
 

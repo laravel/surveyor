@@ -1,9 +1,11 @@
 <?php
 
+use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 use Laravel\Surveyor\Analyzer\Analyzer;
 use Laravel\Surveyor\Analyzer\ModelAnalyzer;
+use Laravel\Surveyor\Analyzer\ModelTable;
 use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\Type;
 
@@ -105,9 +107,23 @@ it('remembers an attribute assigned to a model that its table does not have', fu
 });
 
 it('works out what such a model lacks and what it adds', function () {
+    // Another model analyzed in between must not lend it its columns.
+    app(Analyzer::class)->analyzeClass(User::class);
+
     $jetty = (new ClassType('App\Models\JettyFixture'))->withColumns(['id', 'label']);
     $differences = app(ModelAnalyzer::class)->differences($jetty);
 
     expect($differences['missing'])->toBe(['jetty_id', 'name', 'code'])
         ->and(array_map(describeType(...), $differences['extra']))->toBe(['label' => 'mixed']);
+});
+
+it('leaves nothing out when the table is unknown', function () {
+    Schema::drop('jetties');
+    ModelTable::flush();
+
+    $jetty = (new ClassType('App\Models\JettyFixture'))->withColumns(['id'])->withAssigned('is_full', Laravel\Surveyor\Types\Type::bool());
+
+    expect(app(ModelAnalyzer::class)->differences($jetty))
+        ->missing->toBe([])
+        ->extra->toHaveKeys(['is_full']);
 });
