@@ -175,7 +175,7 @@ class Type
 
         if (is_string($value)) {
             $result = match ($value) {
-                'array' => self::array([]),
+                'array' => ArrayType::undescribed(),
                 'true' => self::bool(true),
                 'false' => self::bool(false),
                 'object', 'iterable' => self::arrayShape(self::mixed(), self::mixed()),
@@ -216,6 +216,10 @@ class Type
             if ($type instanceof UnionType) {
                 self::flattenUnion($type->types, $types);
 
+                if ($type->isNullable()) {
+                    $types[] = self::null();
+                }
+
                 continue;
             }
 
@@ -227,8 +231,127 @@ class Type
         }
     }
 
+    /**
+     * The types a value may have, one per branch that can produce it.
+     *
+     * union() reads several descriptions of one value, such as a native return
+     * type and a docblock, where the vaguer one adds nothing. Here every branch
+     * counts: when one of them is unknown, so is the value.
+     */
+    public static function either(...$args): Contracts\Type
+    {
+        $types = [];
+
+        self::flattenUnion($args, $types);
+
+        // A branch that throws produces no value.
+        $types = array_values(array_filter($types, fn ($type) => ! $type instanceof NeverType)) ?: $types;
+        $known = array_values(array_filter($types, fn ($type) => ! $type instanceof MixedType));
+
+        if ($known === []) {
+            return self::mixed();
+        }
+
+        if (count($known) === count($types) && array_filter($known, fn ($type) => ! $type instanceof NullType) === []) {
+            return self::null();
+        }
+
+        $known = self::distinct($known);
+
+        if (count($types) > count(array_filter($types, fn ($type) => ! $type instanceof MixedType))) {
+            return $known === [] ? self::mixed() : new UnionType([...$known, self::mixed()]);
+        }
+
+        return count($known) === 1 ? $known[0] : new UnionType($known);
+    }
+
+    /**
+     * Null is carried by marking the other members nullable. The members
+     * belong to whoever passed them in, and one of them may be the type
+     * recorded for a model's property or a method's return, so they are
+     * copied before the flag is set rather than marked in place.
+     *
+     * @param  list<Contracts\Type>  $types
+     * @return list<Contracts\Type>
+     */
+    protected static function distinct(array $types): array
+    {
+        $unique = [];
+        $hasNull = false;
+
+        foreach ($types as $type) {
+            $unique[$type->toString()] ??= $type;
+            $hasNull = $hasNull || $type instanceof NullType;
+        }
+
+        if ($hasNull) {
+            $unique = array_filter($unique, fn ($type) => ! $type instanceof NullType);
+            $unique = array_map(fn ($type) => $type->isNullable() ? $type : (clone $type)->nullable(), $unique);
+        }
+
+        return array_values($unique);
+    }
+
+    public static function withoutNull(Contracts\Type $type): ?Contracts\Type
+    {
+        if ($type instanceof NullType) {
+            return null;
+        }
+
+        if ($type instanceof UnionType) {
+            $types = array_filter(array_map(self::withoutNull(...), $type->types));
+
+            return $types === [] ? null : self::either(...$types);
+        }
+
+        return $type->nullable(false);
+    }
+
+    /**
+     * What a function gives back: every return statement is a branch, and the
+     * declared type describes them all. The declaration steps in for a branch
+     * nobody could read, unless it says as little as `array` does.
+     *
+     * @param  array<array{type: Contracts\Type|null, declared?: bool}>  $returnTypes
+     */
+    public static function returned(array $returnTypes): Contracts\Type
+    {
+        $isDeclared = fn ($entry) => $entry['declared'] ?? false;
+        $declared = array_column(array_filter($returnTypes, $isDeclared), 'type');
+        $actual = array_column(array_filter($returnTypes, fn ($entry) => ! $isDeclared($entry)), 'type');
+
+        if ($actual === []) {
+            return self::union(...$declared);
+        }
+
+        $returned = self::either(...$actual);
+
+        if ($declared === []) {
+            return $returned;
+        }
+
+        $declaration = self::union(...$declared);
+        $isVague = $declaration instanceof ArrayType && $declaration->value === []
+            || $declaration instanceof MixedType
+            || $declaration instanceof ObjectType;
+
+        if ($returned instanceof UnionType && $returned->isOpen() && $isVague) {
+            return $returned;
+        }
+
+        // Of two types with the same name, union() keeps the first, and only the body's carries generics.
+        return self::union(...($returned instanceof UnionType ? $returned->types : [$returned]), ...$declared);
+    }
+
     public static function union(...$args): Contracts\Type
     {
+        $args = array_values(array_filter($args, fn ($type) => $type !== null));
+        $informative = array_values(array_filter($args, fn ($type) => ! $type instanceof MixedType));
+
+        if (count($informative) === 1 && $informative[0] instanceof UnionType && $informative[0]->isOpen()) {
+            return $informative[0];
+        }
+
         $types = [];
 
         self::flattenUnion($args, $types);
@@ -248,37 +371,7 @@ class Type
             return $types[0];
         }
 
-        $unique = [];
-        $seen = [];
-        $hasNull = false;
-
-        foreach ($types as $type) {
-            $key = $type->toString();
-
-            if (isset($seen[$key])) {
-                continue;
-            }
-
-            $seen[$key] = true;
-            $unique[] = $type;
-            $hasNull = $hasNull || $type instanceof NullType;
-        }
-
-        // Null is carried by marking the other members nullable. The members
-        // belong to whoever passed them in, and one of them may be the type
-        // recorded for a model's property or a method's return, so they are
-        // copied before the flag is set rather than marked in place.
-        if ($hasNull) {
-            $nullable = [];
-
-            foreach ($unique as $type) {
-                if (! $type instanceof NullType) {
-                    $nullable[] = $type->isNullable() ? $type : (clone $type)->nullable();
-                }
-            }
-
-            $unique = $nullable;
-        }
+        $unique = self::distinct($types);
 
         $candidates = array_values(array_filter($unique, fn ($type) => ! $type instanceof MixedType));
         $dominators = [];

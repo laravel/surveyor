@@ -2,6 +2,7 @@
 
 namespace Laravel\Surveyor\NodeResolvers\Shared;
 
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Request as RequestFacade;
 use Laravel\Surveyor\Concerns\LazilyLoadsDependencies;
@@ -17,7 +18,7 @@ use PhpParser\Node;
 
 trait ResolvesMethodCalls
 {
-    use AddsValidationRules, LazilyLoadsDependencies, ResolvesResourceConditionals;
+    use AddsValidationRules, LazilyLoadsDependencies, ResolvesArraySubsets, ResolvesResourceConditionals;
 
     protected function resolveMethodCall(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall $node)
     {
@@ -75,6 +76,14 @@ trait ResolvesMethodCalls
 
         if ($var instanceof ResourceResponse && $methodName->value === 'resolve') {
             return $var->payload();
+        }
+
+        if ($methodName->value === 'only' && is_subclass_of($var->resolved(), Model::class) && $keys = $this->requestedKeys($node->getArgs())) {
+            // Unlike an array, a model answers for its relations and accessors too.
+            return Type::array(array_combine($keys, array_map(
+                fn ($key) => $this->reflector->propertyType($key, $var, $node) ?? Type::mixed(),
+                $keys,
+            )));
         }
 
         $returned = Type::union(

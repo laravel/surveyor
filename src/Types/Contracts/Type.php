@@ -10,7 +10,7 @@ interface Type
 
     public function required(bool $required = true): static;
 
-    public function optional(): static;
+    public function optional(bool $optional = true): static;
 
     public function nullable(bool $nullable = true): static;
 

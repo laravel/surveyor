@@ -18,10 +18,10 @@ class Closure extends AbstractResolver
         $returnTypes = $this->scope->returnTypes();
 
         if ($node->returnType) {
-            $returnTypes[] = $this->from($node->returnType);
+            $returnTypes[] = ['type' => $this->from($node->returnType), 'declared' => true];
         }
 
-        return Type::callable([], Type::union(...array_column($returnTypes, 'type')));
+        return Type::callable([], Type::returned($returnTypes));
     }
 
     public function scope(): Scope

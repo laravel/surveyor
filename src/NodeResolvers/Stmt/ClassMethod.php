@@ -38,7 +38,7 @@ class ClassMethod extends AbstractResolver
         $this->scope->attachResult($result);
 
         if ($node->returnType && $returnTypes = $this->from($node->returnType)) {
-            $this->scope->addReturnType($returnTypes, $node->getStartLine());
+            $this->scope->addReturnType($returnTypes, $node->getStartLine(), declared: true);
         }
 
         if ($node->name == '__construct') {
@@ -79,7 +79,7 @@ class ClassMethod extends AbstractResolver
         $isFormRequestRules = in_array(FormRequest::class, $this->scope->parent()->extends()) && $this->scope->methodName() === 'rules';
 
         foreach ($this->scope->returnTypes() as $returnType) {
-            $this->scope->result()->addReturnType($returnType['type'], $returnType['lineNumber']);
+            $this->scope->result()->addReturnType($returnType['type'], $returnType['lineNumber'], $returnType['declared']);
 
             if ($isFormRequestRules && Type::is($returnType['type'], ArrayType::class)) {
                 foreach ($returnType['type']->value as $key => $value) {

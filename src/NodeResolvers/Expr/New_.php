@@ -8,6 +8,7 @@ use Laravel\Surveyor\Analyzer\ResourceAnalyzer;
 use Laravel\Surveyor\NodeResolvers\AbstractResolver;
 use Laravel\Surveyor\NodeResolvers\Shared\ResolvesClosureReturnTypes;
 use Laravel\Surveyor\NodeResolvers\Shared\ResolvesEloquentAttributes;
+use Laravel\Surveyor\NodeResolvers\Shared\ResolvesWrappedResources;
 use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Type;
 use PhpParser\Node;
@@ -15,7 +16,7 @@ use Throwable;
 
 class New_ extends AbstractResolver
 {
-    use ResolvesClosureReturnTypes, ResolvesEloquentAttributes;
+    use ResolvesClosureReturnTypes, ResolvesEloquentAttributes, ResolvesWrappedResources;
 
     public function resolve(Node\Expr\New_ $node)
     {
@@ -45,7 +46,7 @@ class New_ extends AbstractResolver
                 $resourceResponse = app(ResourceAnalyzer::class)->buildResourceResponse($resolved);
 
                 if ($resourceResponse) {
-                    return $resourceResponse;
+                    return $this->carryAbsence($resourceResponse, $classType->constructorArguments()[0] ?? null);
                 }
             } catch (Throwable $e) {
                 // Fall through to return plain ClassType

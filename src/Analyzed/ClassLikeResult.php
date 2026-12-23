@@ -6,7 +6,6 @@ use Illuminate\Contracts\Support\Arrayable;
 use JsonSerializable;
 use Laravel\Surveyor\Analysis\EntityType;
 use Laravel\Surveyor\Concerns\HasIgnoreMarker;
-use Laravel\Surveyor\Types\Type;
 
 class ClassLikeResult
 {
@@ -114,11 +113,9 @@ class ClassLikeResult
                 $method->flagAsIgnored($existing->ignoreMarker());
             }
 
-            $existingTypes = array_column($existing->returnTypes(), 'type');
-            $newTypes = array_column($method->returnTypes(), 'type');
-            $mergedType = Type::union(...$existingTypes, ...$newTypes);
-
-            $method->addReturnType($mergedType, 0);
+            foreach ($existing->returnTypes() as $returnType) {
+                $method->addReturnType($returnType['type'], $returnType['lineNumber'], $returnType['declared']);
+            }
         }
 
         $this->methods[$method->name()] = $method;

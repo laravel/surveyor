@@ -12,6 +12,8 @@ class ArrayType extends AbstractType implements Contracts\Type
      */
     protected bool $knownEmpty = false;
 
+    protected bool $undescribed = false;
+
     public function __construct(public readonly array $value)
     {
         //
@@ -28,6 +30,23 @@ class ArrayType extends AbstractType implements Contracts\Type
     public function isKnownEmpty(): bool
     {
         return $this->knownEmpty && $this->value === [];
+    }
+
+    /**
+     * An array declared without its contents, which may turn out to be a list
+     * or a keyed array.
+     */
+    public static function undescribed(): self
+    {
+        $array = new self([]);
+        $array->undescribed = true;
+
+        return $array;
+    }
+
+    public function isUndescribed(): bool
+    {
+        return $this->undescribed;
     }
 
     public function keys(): array

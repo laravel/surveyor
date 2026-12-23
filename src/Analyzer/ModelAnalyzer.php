@@ -5,6 +5,7 @@ namespace Laravel\Surveyor\Analyzer;
 use Illuminate\Contracts\Database\Eloquent\CastsAttributes;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Database\Eloquent\Casts\Attribute;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelInspector;
 use Illuminate\Support\Str;
 use Laravel\Surveyor\Analysis\Scope;
@@ -14,10 +15,12 @@ use Laravel\Surveyor\Analyzed\MethodResult;
 use Laravel\Surveyor\Analyzed\PropertyResult;
 use Laravel\Surveyor\Reflector\Reflector;
 use Laravel\Surveyor\Support\Markers;
+use Laravel\Surveyor\Types\ArrayType;
 use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
 use Laravel\Surveyor\Types\Type;
 use ReflectionClass;
+use ReflectionMethod;
 use Throwable;
 
 class ModelAnalyzer
@@ -56,6 +59,7 @@ class ModelAnalyzer
                 $type,
                 modelAttribute: true,
                 ignore: $this->inheritedMarker($model, $result, $attribute['name']),
+                serialized: ! $attribute['hidden'] && ($attribute['type'] !== null || $attribute['appended']),
             ));
             $scope->state()->properties()->addManually($attribute['name'], $type, 0, 0, 0, 0);
         }
@@ -101,10 +105,43 @@ class ModelAnalyzer
                 $relation['name'],
             );
             $methodResult->flagAsModelRelation();
-            $methodResult->addReturnType($relationType, 0);
+            $methodResult->addReturnType($relationType, 0, declared: true);
 
             $result->addMethod($methodResult);
         }
+    }
+
+    /**
+     * The array a model turns into: its visible columns and appended
+     * attributes, plus whichever relations happen to be loaded.
+     */
+    public function serializedShape(string $model): ?ArrayType
+    {
+        if ((new ReflectionMethod($model, 'toArray'))->getDeclaringClass()->getName() !== Model::class) {
+            return null;
+        }
+
+        $result = $this->analyzer->analyzeClass($model)->result();
+
+        if (! $result instanceof ClassLikeResult) {
+            return null;
+        }
+
+        $shape = [];
+
+        foreach ($result->publicProperties() as $property) {
+            if ($property->type === null) {
+                continue;
+            }
+
+            if ($property->modelRelation) {
+                $shape[$model::$snakeAttributes ? Str::snake($property->name) : $property->name] ??= $property->type->optional();
+            } elseif ($property->modelAttribute && $property->serialized) {
+                $shape[$property->name] = $property->type;
+            }
+        }
+
+        return $shape === [] ? null : new ArrayType($shape);
     }
 
     /**
