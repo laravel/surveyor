@@ -111,9 +111,9 @@ it('reads every kind of column when the server is out of reach', function (strin
     expect(migrated('ships', 'away'))->toBe('id ?built made key spot seen at meta ?created_at ?updated_at');
 })->with(['mysql', 'mariadb', 'pgsql']);
 
-it('follows the changes made to a table', function (string $up, ?string $columns) {
+it('follows the changes made to a table', function (string $up, ?string $columns, string $members = '') {
     migration(SHIPS);
-    migration($up);
+    migration($up, $members);
 
     expect(migrated())->toBe($columns);
 })->with([
@@ -140,6 +140,25 @@ it('follows the changes made to a table', function (string $up, ?string $columns
     'indexes on tables from code' => ['Schema::table($name, function ($table) { $table->dropForeign($x); $table->index("name"); });', 'id name ?crew'],
     'SQL about a constraint' => ['DB::statement("ALTER TABLE ships ADD CONSTRAINT c CHECK (name IN (\'a\', \'b\'))");', 'id name ?crew'],
     'SQL that drops columns' => ['DB::statement("ALTER TABLE ships DROP COLUMN name, DROP COLUMN `crew`, ALGORITHM=INSTANT");', 'id'],
+    'SQL that changes a column' => ['DB::statement("ALTER TABLE `ships` MODIFY name TEXT NULL");', 'id ?name ?crew'],
+    'SQL about a constraint and a column' => ['DB::statement("ALTER TABLE ships DROP CONSTRAINT c, ALTER COLUMN name DROP NOT NULL");', 'id ?name ?crew'],
+    'SQL that adds columns' => ['DB::statement("ALTER TABLE ships ADD COLUMN flag varchar(20) NOT NULL DEFAULT \'a, b\', ADD weight decimal(8, 2)");', 'id name ?crew flag ?weight'],
+    'SQL that renames a column' => ['DB::statement("ALTER TABLE ships RENAME COLUMN crew TO sailors");', 'id name ?sailors'],
+    'SQL that creates a table' => ['DB::statement("DROP TABLE ships"); DB::statement("CREATE TABLE ships (id bigint PRIMARY KEY, name text, PRIMARY KEY (id))");', 'id ?name'],
+    'several statements at once' => ['DB::unprepared("UPDATE ships SET name = \'; DROP TABLE ships\'; ALTER TABLE ships DROP COLUMN name;");', 'id ?crew'],
+    'SQL with a function' => ['DB::unprepared("CREATE FUNCTION f() RETURNS trigger AS $$ BEGIN ALTER TABLE ships DROP COLUMN name; END; $$; CREATE TRIGGER t AFTER INSERT ON ships EXECUTE FUNCTION f()");', 'id name ?crew'],
+    'an index with a name from code' => ['DB::statement(sprintf("create index %s on ships (name)", $name));', 'id name ?crew'],
+    'columns dropped at once' => ['Schema::dropColumns("ships", ["name", "crew"]);', 'id'],
+    'one of its own methods' => ['$this->alter("ships"); Schema::table("ships", fn ($table) => $table->string("flag"));', 'id ?crew flag', 'private function alter($name) { Schema::table($name, function ($table) { $table->dropColumn("name"); }); if ($name) { return; } }'],
+    'SQL from one of its own methods' => ['DB::statement($this->drop("name"));', 'id ?crew', 'private function drop($column) { return "ALTER TABLE ships DROP COLUMN {$column}"; }'],
+    'its own constants' => ['foreach (self::COLUMNS as $name => [$size, $null]) { Schema::table("ships", fn ($table) => $table->string($name, $size)->nullable($null)); }', 'id name ?crew ?flag port', 'const COLUMNS = ["flag" => [10, true], "port" => [20, false]];'],
+    'a variable' => ['$name = "ships"; Schema::table($name, fn ($table) => $table->string("flag"));', 'id name ?crew flag'],
+    'another database driver' => ['if (DB::getDriverName() === "sqlite") { return; } Schema::drop("ships");', 'id name ?crew'],
+    'this database driver' => ['if (Schema::getConnection()->getDriverName() === "sqlite" && Schema::hasTable("ships")) { Schema::table("ships", fn ($table) => $table->string("flag")); }', 'id name ?crew flag'],
+    'a try that fails as a whole' => ['try { Schema::table("ships", fn ($table) => $table->string("flag")); } catch (\Throwable $e) { $this->down(); throw $e; }', 'id name ?crew flag'],
+    'a change inside another' => ['Schema::table("boats", function ($table) { Schema::table("ships", function ($table) { $table->dropColumn("name"); }); });', 'id ?crew'],
+    'an index that may be there' => ['Schema::table("ships", function ($table) { $table->index("name"); if (! Schema::hasIndex("ships", "x")) { return; } $table->dropIndex("x"); });', 'id name ?crew'],
+    'a connection from config' => ['Schema::table("ships", fn ($table) => $table->string("flag"));', 'id name ?crew flag', 'public function getConnection(): ?string { return $this->connection ?? config("fleet.connection"); }'],
     'SQL that leaves tables alone' => ['DB::statement("CREATE INDEX name_index ON ships (name)");', 'id name ?crew'],
 ]);
 
@@ -156,7 +175,6 @@ it('drops what it can no longer be sure of', function (string $up, ?string $colu
     'a macro' => ['Schema::table("ships", function ($table) { $table->nestedSet(); });', 'id name ?crew ...'],
     'a helper given the blueprint' => ['Schema::table("ships", function ($table) { audit($table); });', '...'],
     'build()' => ['Schema::table("ships", function ($table) { $table->build(); });', 'id name ?crew ...'],
-    'SQL about a constraint and a column' => ['DB::statement("ALTER TABLE ships DROP CONSTRAINT c, ALTER COLUMN name DROP NOT NULL");', 'id ?crew ...'],
     'SQL that may not drop its column' => ['if ($mysql) { DB::statement("ALTER TABLE ships DROP COLUMN name"); }', 'id ?crew ...'],
     'a change in a loop' => ['foreach (["name"] as $column) { Schema::table("ships", function ($table) use ($column) { $table->text($column)->nullable($x)->change(); }); }', 'id ?crew ...'],
     'a condition' => ['if ($old) { Schema::table("ships", function ($table) { $table->integer("crew"); }); }', 'id name ...'],
@@ -164,11 +182,13 @@ it('drops what it can no longer be sure of', function (string $up, ?string $colu
     'an early return' => ['if ($old) { return; } Schema::table("ships", function ($table) { $table->dropColumn("name"); });', 'id ?crew ...'],
     'a table from code' => ['Schema::table($name, function ($table) { $table->dropColumn("name"); });', 'id ?crew ...'],
     'a table from code renamed' => ['Schema::rename($name, "ships");', null],
-    'another method' => ['$this->alter();', 'id ?crew ...', 'private function alter() { Schema::table("ships", function ($table) { $table->dropColumn("name"); }); }'],
     'a builder in a variable' => ['$schema = Schema::connection($x); $schema->table("ships", function ($table) { $table->dropColumn("name"); });', 'id ?crew ...'],
-    'a connection from code' => ['Schema::table("ships", function ($table) { $table->dropColumn("name"); });', 'id ?crew ...', 'public function getConnection() { return config("x"); }'],
+    'a connection from code' => ['Schema::table("ships", function ($table) { $table->dropColumn("name"); });', 'id ?crew ...', 'public function getConnection() { return tenant()->connection; }'],
     'a migration that may not run' => ['Schema::table("ships", function ($table) { $table->dropColumn("name"); });', 'id ?crew ...', 'public function shouldRun(): bool { return false; }'],
-    'raw SQL' => ['DB::statement("ALTER TABLE `ships` MODIFY name TEXT NULL");', 'id ?crew ...'],
+    'a variable that may have changed' => ['$name = "boats"; if ($x) { $name = "ships"; } Schema::table($name, function ($table) { $table->dropColumn("name"); });', 'id ?crew ...'],
+    'a try that carries on' => ['try { Schema::table("ships", function ($table) { $table->dropColumn("name"); }); } catch (\Throwable) { }', 'id ?crew ...'],
+    'a method given a table from code' => ['$this->alter($name);', 'id ?crew ...', 'private function alter($name) { Schema::table($name, function ($table) { $table->dropColumn("name"); }); }'],
+    'a clause from code' => ['DB::statement("ALTER TABLE ships {$change}");', null],
     'raw SQL with a column from code' => ['DB::statement("ALTER TABLE ships MODIFY {$name} TEXT");', null],
     'raw SQL with a table from code' => ['DB::statement("ALTER TABLE {$name} ADD x TEXT");', null],
     'raw SQL from a file' => ['DB::unprepared(file_get_contents("x.sql"));', null],
@@ -267,3 +287,62 @@ it('believes the database over the migrations', function () {
 
     Schema::drop('notes');
 });
+
+it('starts from a squashed schema and skips the migrations in it', function (string $driver, string $sql) {
+    config(['database.default' => 'fleet', 'database.connections.fleet' => ['driver' => $driver, 'host' => '127.0.0.1', 'port' => 1, 'database' => 'none', 'prefix' => '']]);
+    app()->useDatabasePath($this->directory.'_database');
+    mkdir($this->directory.'_database/schema', recursive: true);
+    file_put_contents($this->directory.'_database/schema/fleet-schema.sql', $sql);
+
+    migration('Schema::table("ships", function ($table) { $table->dropColumn("name"); });');
+    migration('Schema::table("ships", fn ($table) => $table->string("flag"));');
+
+    try {
+        expect(migrated())->toBe('id name ?crew ?kind ?sailed_at flag');
+
+        $types = array_column(MigrationSchema::table(['connection' => null, 'name' => 'ships'])['columns'], 'type', 'name');
+
+        expect($types['name'])->toBeIn(['varchar(255)', 'character varying(255)', 'varchar'])
+            ->and($types['crew'])->toBeIn(['int unsigned', 'integer']);
+    } finally {
+        unlink($this->directory.'_database/schema/fleet-schema.sql');
+        rmdir($this->directory.'_database/schema');
+        rmdir($this->directory.'_database');
+    }
+})->with([
+    'mysql' => ['mysql', <<<'SQL'
+        /*!40101 SET character_set_client = utf8mb4 */;
+        DROP TABLE IF EXISTS `ships`;
+        CREATE TABLE `ships` (
+          `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+          `name` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'a, (b); c' COMMENT 'is NULL, never',
+          `crew` int unsigned DEFAULT NULL,
+          `kind` enum('sail','steam, or not') CHARACTER SET utf8mb4 DEFAULT 'sail' COMMENT 'NOT NULL',
+          `sailed_at` timestamp NULL DEFAULT NULL,
+          PRIMARY KEY (`id`),
+          KEY `ships_name_index` (`name`),
+          CONSTRAINT `c` FOREIGN KEY (`crew`) REFERENCES `crews` (`id`) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        INSERT INTO `migrations` (`id`, `migration`, `batch`) VALUES (1,'2024_01_01_000000_change',1);
+        SQL],
+    'pgsql' => ['pgsql', <<<'SQL'
+        -- Name: ships; Type: TABLE
+        CREATE TABLE public.ships (
+            id bigint NOT NULL,
+            name character varying(255) DEFAULT 'x'::character varying NOT NULL,
+            crew integer,
+            kind public.ship_kind,
+            sailed_at timestamp(0) without time zone,
+            CONSTRAINT ships_kind_check CHECK (((name)::text = ANY ((ARRAY['a'::character varying])::text[])))
+        );
+        ALTER TABLE ONLY public.ships ADD CONSTRAINT ships_pkey PRIMARY KEY (id);
+        COPY public.migrations (id, migration, batch) FROM stdin;
+        1	2024_01_01_000000_change	1
+        \.
+        SQL],
+    'sqlite' => ['sqlite', <<<'SQL'
+        CREATE TABLE IF NOT EXISTS "ships" ("id" integer primary key autoincrement not null, "name" varchar not null default 'not null', "crew" integer, "kind" varchar check ("kind" in ('a', 'b')), "sailed_at" datetime);
+        CREATE INDEX "ships_name_index" on "ships" ("name");
+        INSERT INTO migrations VALUES(1,'2024_01_01_000000_change',1);
+        SQL],
+]);
