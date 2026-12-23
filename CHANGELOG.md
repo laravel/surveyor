@@ -2,6 +2,40 @@
 
 All notable changes to this project will be documented in this file.
 
+## v0.4.1 - 2026-12-23
+
+### What's Changed
+
+* Skip method bodies when only a file's names are needed by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/148
+* Match types to what an app really sends by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/149
+
+**Full Changelog**: https://github.com/laravel/surveyor/compare/v0.4.0...v0.4.1
+
+## v0.4.0 - 2026-12-23
+
+### What's Changed
+
+* Resolve Inertia::once() and Inertia::deepMerge() props by [@officialasishkumar](https://github.com/officialasishkumar) in https://github.com/laravel/surveyor/pull/114
+* Make type modifiers return a copy by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/126
+* Don't turn a partly unknown concatenation into a literal by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/130
+* Fix nested array key assignment and `unset()` by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/129
+* Keep keys optional when a branch returns `[]` by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/128
+* Resolve a trait method's docblock with the trait's imports by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/127
+* Bind the model through Eloquent's generic return types by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/131
+* Add `AnalyzedCache::pruneUntouched()` by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/135
+* Read validation rule objects by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/133
+* Resolve `Foo::class` as a class-string by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/132
+* Keep Inertia prop values through chained calls by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/134
+* Keep vendor results between tests by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/136
+* Type every branch, and read what resources wrap by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/137
+* Bring the rest of the type inference stack into main by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/147
+
+### New Contributors
+
+* [@officialasishkumar](https://github.com/officialasishkumar) made their first contribution in https://github.com/laravel/surveyor/pull/114
+
+**Full Changelog**: https://github.com/laravel/surveyor/compare/v0.3.3...v0.4.0
+
 ## v0.3.3 - 2026-12-23
 
 ### What's Changed
