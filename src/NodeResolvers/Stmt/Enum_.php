@@ -3,7 +3,7 @@
 namespace Laravel\Surveyor\NodeResolvers\Stmt;
 
 use Laravel\Surveyor\Analysis\EntityType;
-use Laravel\Surveyor\Analysis\Scope;
+use Laravel\Surveyor\Analyzed\ClassLikeResult;
 use Laravel\Surveyor\NodeResolvers\AbstractResolver;
 use PhpParser\Node;
 
@@ -14,11 +14,18 @@ class Enum_ extends AbstractResolver
         $this->scope->setEntityName($node->namespacedName->name);
         $this->scope->setEntityType(EntityType::ENUM_TYPE);
 
-        return null;
-    }
+        $result = new ClassLikeResult(
+            name: $this->scope->entityName(),
+            namespace: $this->scope->namespace(),
+            extends: [],
+            implements: array_map(fn ($interface) => $interface->toString(), $node->implements),
+            uses: $this->scope->uses(),
+            filePath: $this->scope->fullPath(),
+            entityType: EntityType::ENUM_TYPE,
+        );
 
-    public function scope(): Scope
-    {
-        return $this->scope->newChildScope();
+        $this->scope->attachResult($result);
+
+        return null;
     }
 }
