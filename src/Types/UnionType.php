@@ -37,7 +37,7 @@ class UnionType extends AbstractType implements Contracts\CollapsibleType, Contr
 
     public function collapse(): Contracts\Type
     {
-        return $this->fold(Type::either(...));
+        return $this->fold(Type::either(...), alternatives: true);
     }
 
     /**
@@ -49,7 +49,7 @@ class UnionType extends AbstractType implements Contracts\CollapsibleType, Contr
         return $this->fold(Type::union(...));
     }
 
-    protected function fold(Closure $combine): Contracts\Type
+    protected function fold(Closure $combine, bool $alternatives = false): Contracts\Type
     {
         $groups = [];
 
@@ -59,23 +59,23 @@ class UnionType extends AbstractType implements Contracts\CollapsibleType, Contr
         }
 
         foreach ($groups as $class => $types) {
-            $groups[$class] = $this->collapseType($types, $class, $combine);
+            $groups[$class] = $this->collapseType($types, $class, $combine, $alternatives);
         }
 
         return $combine(...Arr::flatten(array_values($groups)), ...($this->nullable ? [Type::null()] : []));
     }
 
-    protected function collapseType(Collection|array $types, string $class, Closure $combine)
+    protected function collapseType(Collection|array $types, string $class, Closure $combine, bool $alternatives)
     {
         $types = is_array($types) ? collect($types) : $types;
 
         return match ($class) {
-            ArrayType::class => $this->collapseArrayType($types, $combine),
+            ArrayType::class => $this->collapseArrayType($types, $combine, $alternatives),
             default => $combine(...$types->all()),
         };
     }
 
-    protected function collapseArrayType(Collection $types, Closure $combine)
+    protected function collapseArrayType(Collection $types, Closure $combine, bool $alternatives)
     {
         if ($types->every(fn ($type) => $type->isKnownEmpty())) {
             return $types->first()->nullable($types->contains(fn ($type) => $type->isNullable()));
@@ -98,6 +98,11 @@ class UnionType extends AbstractType implements Contracts\CollapsibleType, Contr
         }
 
         foreach ($newData as $key => $value) {
+            // An array that may hold anything may hold something else under this key.
+            if ($alternatives && $types->contains(fn ($type) => ! isset($type->value[$key]) && ($type->hasUnknownKeys() || ($type->value === [] && ! $type->isKnownEmpty())))) {
+                $value[] = Type::mixed();
+            }
+
             $newData[$key] = $combine(...$value)->optional($optional[$key]);
         }
 

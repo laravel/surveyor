@@ -279,6 +279,9 @@ class Type
             return self::null();
         }
 
+        $nullable = array_map(fn ($type) => $type->toString(), array_filter($known, fn ($type) => $type->isNullable()));
+        // Of two branches that differ only in null, the one that has it counts.
+        $known = array_map(fn ($type) => in_array($type->toString(), $nullable, true) ? $type->nullable() : $type, $known);
         $known = self::distinct($known);
 
         if (count($types) > count(array_filter($types, fn ($type) => ! $type instanceof MixedType))) {

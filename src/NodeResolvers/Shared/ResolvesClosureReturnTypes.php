@@ -2,6 +2,7 @@
 
 namespace Laravel\Surveyor\NodeResolvers\Shared;
 
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Laravel\Surveyor\Support\Iterables;
 use Laravel\Surveyor\Types\ArrayShapeType;
@@ -54,7 +55,7 @@ trait ResolvesClosureReturnTypes
             $given = $param->variadic ? Type::mixed() : $arguments[$index] ?? Type::mixed();
 
             // A declaration can't name generics, so the argument may know more about the same class.
-            $scope->state()->add($param, $hint instanceof MixedType || $given->isMoreSpecificThan($hint) ? $given : $hint);
+            $scope->state()->add($param, $hint instanceof MixedType || $this->fitsWithin($given, $hint) ? $given : $hint);
         }
 
         try {
@@ -76,6 +77,16 @@ trait ResolvesClosureReturnTypes
         }
 
         return Type::collapse(Type::returned($returnTypes));
+    }
+
+    /**
+     * Whether everything an argument may be says more than the type its parameter declares.
+     */
+    protected function fitsWithin(TypeContract $given, TypeContract $hint): bool
+    {
+        return $given instanceof UnionType
+            ? collect($given->types)->every(fn ($member) => $member->isMoreSpecificThan($hint))
+            : $given->isMoreSpecificThan($hint);
     }
 
     /**
@@ -116,7 +127,7 @@ trait ResolvesClosureReturnTypes
             || $declared instanceof ArrayShapeType
             || $declared instanceof UnionType
             || Iterables::isCollection($declared)
-            || ($declared instanceof ClassType && is_a($declared->resolved(), JsonResource::class, true));
+            || ($declared instanceof ClassType && (is_a($declared->resolved(), JsonResource::class, true) || $declared->resolved() === JsonResponse::class));
     }
 
     /**

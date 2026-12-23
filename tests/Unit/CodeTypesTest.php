@@ -149,7 +149,7 @@ class NullJsonFixture
     $type = app(Analyzer::class)->analyze($path)->result()->getMethod('destroy')->returnType();
 
     expect($type->status)->toBe(202);
-    expect(describeType($type->data))->toBe('array');
+    expect(describeType($type->data))->toBe('object');
 });
 
 it('keeps a value unknown when only its fallback is known', function () {

@@ -4,9 +4,11 @@ namespace Laravel\Surveyor\Support;
 
 use Illuminate\Contracts\Pagination\CursorPaginator;
 use Illuminate\Contracts\Pagination\Paginator;
+use Illuminate\Database\Eloquent\Builder;
 use Laravel\Surveyor\Types\ArrayType;
 use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
+use Laravel\Surveyor\Types\NullType;
 use Laravel\Surveyor\Types\Type;
 
 class Paginators
@@ -52,13 +54,37 @@ class Paginators
     }
 
     /**
+     * The paginate method a call stands for. spatie/laravel-json-api-paginate adds
+     * one to every query under a name, and with a kind of paginator, set in its config.
+     */
+    public static function methodBehind(string $method): string
+    {
+        $config = config('json-api-paginate');
+
+        if (! is_array($config) || $method !== ($config['method_name'] ?? null) || ! Builder::hasGlobalMacro($method)) {
+            return $method;
+        }
+
+        return match (true) {
+            (bool) ($config['use_cursor_pagination'] ?? false) => 'cursorPaginate',
+            (bool) ($config['use_simple_pagination'] ?? false) => 'simplePaginate',
+            default => 'paginate',
+        };
+    }
+
+    /**
      * What a resource collection sends next to its data when it holds a paginator.
      */
-    public static function resourceInformation(ArrayType $array): ArrayType
+    public static function resourceInformation(ArrayType $array, bool $withoutNull = false): ArrayType
     {
         $urls = ['first' => 'first_page_url', 'last' => 'last_page_url', 'prev' => 'prev_page_url', 'next' => 'next_page_url'];
 
         $links = array_map(fn ($key) => $array->value[$key] ?? Type::null(), $urls);
+
+        if ($withoutNull) {
+            $links = array_filter($links, fn ($type) => ! $type instanceof NullType);
+            $links = array_map(fn ($type) => $type->isNullable() ? $type->nullable(false)->optional() : $type, $links);
+        }
 
         return new ArrayType([
             'links' => new ArrayType($links),

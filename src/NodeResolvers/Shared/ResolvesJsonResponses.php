@@ -20,15 +20,15 @@ trait ResolvesJsonResponses
     /**
      * @param  array<Node\Arg>  $args
      */
-    protected function jsonResponseFrom(array $args, string $class = HttpJsonResponse::class): JsonResponse
+    protected function jsonResponseFrom(array $args, string $class = HttpJsonResponse::class, ?TypeContract $default = null): JsonResponse
     {
         $data = $this->namedArgument($args, 'data', 0);
 
-        $type = $data === null ? null : ($this->from($data) ?? Type::mixed());
+        $type = $data === null ? ($default ?? Type::null()) : ($this->from($data) ?? Type::mixed());
 
         return new JsonResponse(
             // Symfony sends null as an empty object.
-            $type === null || $type instanceof NullType ? Type::array([]) : $type,
+            $type instanceof NullType ? Type::object() : $type,
             $this->statusFrom($this->namedArgument($args, 'status', 1)),
             class: $class,
         );
@@ -65,7 +65,7 @@ trait ResolvesJsonResponses
         }
 
         return $method === 'json' && is_a($var->resolved(), ResponseFactory::class, true)
-            ? $this->jsonResponseFrom($node->getArgs())
+            ? $this->jsonResponseFrom($node->getArgs(), default: Type::array([]))
             : null;
     }
 

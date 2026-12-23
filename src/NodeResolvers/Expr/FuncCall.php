@@ -138,7 +138,7 @@ class FuncCall extends AbstractResolver
         $args = array_map(fn ($arg) => $this->from($arg->value), $node->getArgs());
 
         if (count($args) === 0) {
-            return [];
+            return [new Types\ClassType('Inertia\\ResponseFactory')];
         }
 
         // A page type is only useful when the component name is known exactly.

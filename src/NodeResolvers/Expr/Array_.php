@@ -66,6 +66,7 @@ class Array_ extends AbstractResolver
     {
         $result = [];
         $open = false;
+        $named = [];
         $ignored = $this->ignoredArrayItems($node);
 
         foreach ($node->items as $index => $item) {
@@ -85,16 +86,25 @@ class Array_ extends AbstractResolver
                 if ($parts = $this->unlistedParts($spreadValue)) {
                     $result[] = $parts[1];
                     $open = true;
+                    $named[] = $parts[0] instanceof StringType;
                 }
 
                 continue;
             }
 
             $result[] = $this->resolveItemValue($item);
+            $named[] = false;
         }
 
+        // Only numbered keys are renumbered by a spread.
+        $key = match (array_unique($named)) {
+            [true] => Type::string(),
+            [false], [] => Type::int(),
+            default => Iterables::anyKey(),
+        };
+
         // Items of unknown number and order leave only what each of them may be.
-        return $open ? Type::arrayShape(Type::int(), Type::either(...array_map(Iterables::widen(...), $result))) : Type::array($result);
+        return $open ? Type::arrayShape($key, Type::either(...array_map(Iterables::widen(...), $result))) : Type::array($result);
     }
 
     protected function resolveKeyedArray(Node\Expr\Array_ $node)
