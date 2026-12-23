@@ -8,6 +8,7 @@ use Laravel\Surveyor\Analyzed\MethodResult;
 use Laravel\Surveyor\Resolvers\NodeResolver;
 use Laravel\Surveyor\Support\Markers;
 use Laravel\Surveyor\Visitors\TypeResolver;
+use PhpParser\Error;
 use PhpParser\Node;
 use PhpParser\NodeFinder;
 use PhpParser\NodeTraverser;
@@ -47,6 +48,46 @@ class Parser
         }
 
         return $scope;
+    }
+
+    /**
+     * The scope names in a file resolve against, without analyzing the file.
+     *
+     * @return array{scope: Scope, hash: string}|null
+     */
+    public function parseOutline(string $path): ?array
+    {
+        $outline = Outline::of(file_get_contents($path));
+
+        if ($outline === null) {
+            return null;
+        }
+
+        try {
+            $statements = $this->parser->parse($outline->imports) ?? [];
+        } catch (Error) {
+            return null;
+        }
+
+        $scope = new Scope;
+        $scope->setPath($path);
+
+        $typeResolver = new TypeResolver($this->resolver);
+        $typeResolver->setScope($scope);
+
+        foreach ($statements as $statement) {
+            if (! $statement instanceof Node\Stmt\Namespace_ && ! $statement instanceof Node\Stmt\Use_
+                && ! $statement instanceof Node\Stmt\GroupUse && ! $statement instanceof Node\Stmt\Declare_) {
+                return null;
+            }
+        }
+
+        (new NodeTraverser($typeResolver))->traverse($statements);
+
+        $scope->setEntityName(ltrim($scope->namespace().'\\'.$outline->className, '\\'), quietly: true);
+        $scope->setEntityType($outline->entityType);
+
+        return ['scope' => $scope, 'hash' => $outline->hash];
     }
 
     public function parseFile(string $path): array

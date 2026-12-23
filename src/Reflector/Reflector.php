@@ -25,12 +25,14 @@ use Laravel\Surveyor\Analyzer\AnalyzedCache;
 use Laravel\Surveyor\Analyzer\ResourceAnalyzer;
 use Laravel\Surveyor\Concerns\LazilyLoadsDependencies;
 use Laravel\Surveyor\Debug\Debug;
+use Laravel\Surveyor\Parser\DocBlockParser;
 use Laravel\Surveyor\Support\Util;
 use Laravel\Surveyor\Types\ArrayShapeType;
 use Laravel\Surveyor\Types\ArrayType;
 use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
 use Laravel\Surveyor\Types\MixedType;
+use Laravel\Surveyor\Types\ObjectType;
 use Laravel\Surveyor\Types\TemplateTagType;
 use Laravel\Surveyor\Types\Type;
 use Laravel\Surveyor\Types\UnionType;
@@ -78,6 +80,21 @@ class Reflector
 
     /** @var array<string, list<string>> */
     protected array $cachedTraitUseDocBlocks = [];
+
+    /**
+     * Reflectors share one parser, and analyzing another file leaves it on
+     * that file's imports, so it is put back on this one's before each use.
+     */
+    protected function getDocBlockParser(): DocBlockParser
+    {
+        $this->docBlockParser ??= app(DocBlockParser::class);
+
+        if (isset($this->scope)) {
+            $this->docBlockParser->setScope($this->scope);
+        }
+
+        return $this->docBlockParser;
+    }
 
     public function setScope(Scope $scope)
     {
@@ -442,10 +459,12 @@ class Reflector
         // Looking at another class means resolving names against that class's
         // imports, so the scope in hand is put back before returning.
         if ($this->scope->entityName() !== $reflection->getName()) {
-            $analyzed = $this->getAnalyzer()->analyze($reflection->getFileName());
+            $previous = $this->scope;
+            $scope = $this->scopeOf($reflection);
+            $this->setScope($previous);
 
-            if ($scope = $analyzed->analyzed()) {
-                $scopeToRestore = $this->scope;
+            if ($scope) {
+                $scopeToRestore = $previous;
                 $this->setScope($scope);
             }
         }
@@ -564,6 +583,11 @@ class Reflector
             // replacing the generic contracts of unrelated methods.
             $methodScope = $this->classScope($this->scope);
 
+            if ($methodScope === null && $methodReflection !== null
+                && $methodReflection->getFileName() === $reflection->getFileName() && $this->mayReturnResource($returnTypes)) {
+                $methodScope = $this->analyzedClassScope($reflection);
+            }
+
             if ($methodScope?->result()?->name() === $reflection->getName() && $methodReflection !== null) {
                 $analyzedMethod = $methodScope->result()->getMethod($method);
 
@@ -639,7 +663,7 @@ class Reflector
                 return null;
             }
 
-            $fromScope = $this->getAnalyzer()->analyze($file)->analyzed();
+            $fromScope = $this->getAnalyzer()->outline($file);
 
             return $fromScope === null ? null : $this->typeAlias($original, $fromScope);
         } finally {
@@ -760,6 +784,59 @@ class Reflector
         $type = $this->analyzedMethod($method)?->returnType();
 
         return $type === null || $this->saysLittle([$type]) ? null : $type;
+    }
+
+    /**
+     * Whether a body could return a resource without breaking its declaration.
+     *
+     * @param  list<TypeContract>  $returnTypes
+     */
+    protected function mayReturnResource(array $returnTypes): bool
+    {
+        $type = $returnTypes === [] ? Type::mixed() : Type::union(...$returnTypes);
+
+        foreach ($type instanceof UnionType ? $type->types : [$type] as $member) {
+            if ($member instanceof MixedType || $member instanceof ObjectType || $member instanceof ArrayType || $member instanceof ArrayShapeType) {
+                return true;
+            }
+
+            if ($member instanceof ClassType
+                && (is_a($member->resolved(), JsonResource::class, true) || is_a(JsonResource::class, $member->resolved(), true))) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The scope a class's names resolve against, and for a model its relations.
+     */
+    protected function scopeOf(ReflectionClass $class): ?Scope
+    {
+        $file = $class->getFileName() ?: '';
+
+        if ($class->isSubclassOf(Model::class)) {
+            $scope = $this->getAnalyzer()->analyze($file)->analyzed();
+
+            // One still being analyzed has nothing to show yet, not even its imports.
+            if ($scope?->entityName() !== null) {
+                return $scope;
+            }
+        }
+
+        return $this->getAnalyzer()->outline($file);
+    }
+
+    protected function analyzedClassScope(ReflectionClass $class): ?Scope
+    {
+        $scope = $this->scope;
+
+        try {
+            return $this->classScope($this->getAnalyzer()->analyze($class->getFileName() ?: '')->analyzed());
+        } finally {
+            $this->setScope($scope);
+        }
     }
 
     protected function containsResourceType(TypeContract $type): bool
@@ -1183,11 +1260,10 @@ class Reflector
 
         // Analyzing another file can move the reflector onto that file's scope.
         $previous = $this->scope;
-        $declaring = $this->getAnalyzer()->analyze($file)->analyzed();
+        $declaring = $this->getAnalyzer()->outline($file);
+        $this->setScope($previous);
 
         if ($declaring === null) {
-            $this->setScope($previous);
-
             return $this->parseDocBlock($docBlock, $node);
         }
 
