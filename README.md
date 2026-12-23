@@ -30,6 +30,8 @@ composer require laravel/surveyor
 
 While Surveyor is _mostly_ static analysis, it does attempt to inspect your models (which means a brief database connection) and also inspects your app bindings to get more detailed information in the analysis.
 
+Without a database, Surveyor reads your migrations to work out the columns. It never runs them. Where a migration does something it can't follow, such as altering a table with raw SQL, `hasUnknownColumns()` on the model's result returns `true`.
+
 ### Performance
 
 The performance is not where we want it to be yet, it runs slower than is ideal and uses more memory than we'd like. We're looking for active contributions in those specific areas.

@@ -60,16 +60,18 @@ class ModelAnalyzer
         $result->flagUnknownColumns();
 
         $table = ModelTable::of($model);
-        $columns = ModelTable::columns($table) ?? [];
+        ['columns' => $columns, 'complete' => $complete] = ModelTable::describe($table);
 
-        AnalyzedCache::dependsOnTable($scope->fullPath(), $table, ModelTable::hash($table));
+        // Columns that came from the migrations change when those do, so they are read again each time.
+        AnalyzedCache::dependsOnTable($scope->fullPath(), $table, ModelTable::columns($table) === [] ? null : ModelTable::hash($table));
 
         $this->addRelationCounts($model, $result, $scope);
 
-        $result->flagUnknownColumns($columns === []);
+        $complete = $complete && $columns !== [];
+        $result->flagUnknownColumns(! $complete);
 
-        if ($columns === []) {
-            $this->addCasts($model, $result, $scope);
+        if (! $complete) {
+            $this->addCasts($model, array_column($columns, 'name'), $result, $scope);
         }
 
         $info = $this->modelInspector->inspectWithColumns($model, $columns);
@@ -189,15 +191,16 @@ class ModelAnalyzer
      * that column can be null.
      *
      * @param  class-string<Model>  $model
+     * @param  list<string>  $known
      */
-    protected function addCasts(string $model, ClassLikeResult $result, Scope $scope): void
+    protected function addCasts(string $model, array $known, ClassLikeResult $result, Scope $scope): void
     {
         $instance = new $model;
         $visible = $instance->getVisible();
 
         foreach ($instance->getCasts() as $name => $cast) {
             // Laravel casts the key by itself. Consumers take a known key to mean known columns.
-            if ($name === $instance->getKeyName() || $result->property($name)?->modelAttribute) {
+            if ($name === $instance->getKeyName() || in_array($name, $known, true) || $result->property($name)?->modelAttribute) {
                 continue;
             }
 
@@ -325,7 +328,7 @@ class ModelAnalyzer
             ];
             $class = $related->getPivotClass();
             $pivot = new $class;
-            $schema = ModelTable::columns(['connection' => $related->getParent()->getConnectionName(), 'name' => $related->getTable()]) ?? [];
+            $schema = ModelTable::describe(['connection' => $related->getParent()->getConnectionName(), 'name' => $related->getTable()])['columns'];
         } catch (Throwable $e) {
             Debug::error($e, 'Reading the pivot of a relation');
 
