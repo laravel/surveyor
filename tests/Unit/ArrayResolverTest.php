@@ -1,6 +1,5 @@
 <?php
 
-use Laravel\Surveyor\Analyzer\AnalyzedCache;
 use Laravel\Surveyor\Analyzer\Analyzer;
 use Laravel\Surveyor\Types\ArrayShapeType;
 use Laravel\Surveyor\Types\ArrayType;
@@ -12,11 +11,11 @@ use Laravel\Surveyor\Types\StringType;
 uses()->group('integration');
 
 beforeEach(function () {
-    AnalyzedCache::clear();
+    forgetAnalysis();
 });
 
 afterEach(function () {
-    AnalyzedCache::clear();
+    forgetAnalysis();
 });
 
 describe('basic array literals', function () {

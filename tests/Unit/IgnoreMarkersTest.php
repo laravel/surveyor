@@ -8,20 +8,19 @@ use App\Support\MarkedByReflection;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 use Laravel\Surveyor\Analyzed\IgnoreMarker;
-use Laravel\Surveyor\Analyzer\AnalyzedCache;
 use Laravel\Surveyor\Analyzer\Analyzer;
 use Laravel\Surveyor\Support\Markers;
 
 uses()->group('integration');
 
 beforeEach(function () {
-    AnalyzedCache::clear();
+    forgetAnalysis();
     Markers::reset();
     Markers::registerTags('wayfinder-ignore', 'ignore');
 });
 
 afterEach(function () {
-    AnalyzedCache::clear();
+    forgetAnalysis();
     Markers::reset();
 });
 
@@ -975,7 +974,7 @@ describe('markers on inherited members', function () {
 
         expect(attributeNames(Note::class))->toContain('trait_conditional');
 
-        AnalyzedCache::clear();
+        forgetAnalysis();
         Markers::registerConditionResolver(fn ($condition) => false);
 
         expect(attributeNames(Note::class))->not->toContain('trait_conditional');

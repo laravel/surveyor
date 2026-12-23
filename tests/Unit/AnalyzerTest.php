@@ -17,13 +17,13 @@ use Laravel\Surveyor\Types\VoidType;
 uses()->group('integration');
 
 beforeEach(function () {
-    AnalyzedCache::clear();
+    forgetAnalysis();
 
     app()->forgetInstance(Analyzer::class);
 });
 
 afterEach(function () {
-    AnalyzedCache::clear();
+    forgetAnalysis();
 });
 
 describe('analyzing classes', function () {
