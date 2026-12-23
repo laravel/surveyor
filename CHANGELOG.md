@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## v0.4.6 - 2026-12-23
+
+### What's Changed
+
+* Read property docblocks with the imports of the class they're on by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/156
+* Read squashed schemas, raw SQL and helper methods in migrations by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/157
+* Type partly loaded relations, counts and props that are optional in one branch by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/158
+
+**Full Changelog**: https://github.com/laravel/surveyor/compare/v0.4.5...v0.4.6
+
 ## v0.4.5 - 2026-12-23
 
 ### What's Changed
