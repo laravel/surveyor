@@ -27,10 +27,10 @@ class Match_ extends AbstractResolver
             }
 
             $this->startCapturing($arm);
-            $armTypes[] = $this->from($arm->body);
+            $armTypes[] = $this->from($arm->body) ?? Type::mixed();
             $this->capture($arm);
         }
 
-        return Type::union(...$armTypes);
+        return Type::either(...$armTypes);
     }
 }

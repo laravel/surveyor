@@ -22,7 +22,8 @@ class Coalesce extends AbstractResolver
             $right = $right->apply();
         }
 
-        return Type::union($left, $right);
+        // The right side takes over whenever the left is null, so null only survives from there.
+        return Type::either(Type::withoutNull($left ?? Type::mixed()), $right ?? Type::mixed());
     }
 
     public function resolveForCondition(Node\Expr\BinaryOp\Coalesce $node)

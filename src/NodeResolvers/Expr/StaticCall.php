@@ -2,32 +2,40 @@
 
 namespace Laravel\Surveyor\NodeResolvers\Expr;
 
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule as ValidationRule;
 use Illuminate\Validation\Rules\Enum as EnumRule;
 use Illuminate\Validation\Rules\In as InRule;
 use Laravel\Surveyor\Analysis\Condition;
+use Laravel\Surveyor\Analyzer\ModelAnalyzer;
 use Laravel\Surveyor\Analyzer\ResourceAnalyzer;
 use Laravel\Surveyor\NodeResolvers\AbstractResolver;
 use Laravel\Surveyor\NodeResolvers\Shared\AddsValidationRules;
+use Laravel\Surveyor\NodeResolvers\Shared\ResolvesArraySubsets;
 use Laravel\Surveyor\NodeResolvers\Shared\ResolvesClosureReturnTypes;
 use Laravel\Surveyor\NodeResolvers\Shared\ResolvesEloquentAttributes;
+use Laravel\Surveyor\NodeResolvers\Shared\ResolvesWrappedResources;
 use Laravel\Surveyor\Support\Util;
+use Laravel\Surveyor\Types\ArrayType;
 use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\MultiType;
 use Laravel\Surveyor\Types\Entities\InertiaProp;
 use Laravel\Surveyor\Types\Entities\InertiaRender;
+use Laravel\Surveyor\Types\Entities\ResourceResponse;
 use Laravel\Surveyor\Types\Entities\View;
 use Laravel\Surveyor\Types\StringType;
 use Laravel\Surveyor\Types\Type;
 use Laravel\Surveyor\Types\UnionType;
 use PhpParser\Node;
+use ReflectionMethod;
 use Throwable;
 
 class StaticCall extends AbstractResolver
 {
-    use AddsValidationRules, ResolvesClosureReturnTypes, ResolvesEloquentAttributes;
+    use AddsValidationRules, ResolvesArraySubsets, ResolvesClosureReturnTypes, ResolvesEloquentAttributes, ResolvesWrappedResources;
 
     public function resolve(Node\Expr\StaticCall $node)
     {
@@ -85,10 +93,27 @@ class StaticCall extends AbstractResolver
             return $this->attributeTypeFrom($node->args);
         }
 
+        if ($class instanceof ClassType && $method === 'only' && $class->resolved() === Arr::class && count($node->getArgs()) === 2) {
+            $array = $this->from($node->getArgs()[0]->value);
+            $keys = $this->requestedKeys([$node->getArgs()[1]]);
+
+            if ($array instanceof ArrayType && $array->value !== [] && $keys !== null) {
+                return $this->subsetOf($array, $keys);
+            }
+        }
+
+        if ($method === 'toArray' && $shape = $this->wrappedModelArray($node)) {
+            return $shape;
+        }
+
         $entityReturnTypes = $this->handleEntities($class, $method, $node);
 
         if ($class instanceof ClassType && $this->entitiesFullyDescribeReturnType($class, $method, $entityReturnTypes)) {
-            return Type::union(...$entityReturnTypes);
+            $described = Type::union(...$entityReturnTypes);
+
+            return $described instanceof ResourceResponse && isset($node->getArgs()[0])
+                ? $this->carryAbsence($described, $this->from($node->getArgs()[0]->value))
+                : $described;
         }
 
         $returnTypes = array_merge(
@@ -97,6 +122,25 @@ class StaticCall extends AbstractResolver
         );
 
         return Type::union(...$returnTypes);
+    }
+
+    /**
+     * parent::toArray() in a resource is the array of the model it wraps.
+     */
+    protected function wrappedModelArray(Node\Expr\StaticCall $node): ?ArrayType
+    {
+        $resource = $this->scope->entityName();
+
+        if (! $node->class instanceof Node\Name || $node->class->toString() !== 'parent' || ! is_subclass_of($resource ?? '', JsonResource::class)) {
+            return null;
+        }
+
+        $declaring = (new ReflectionMethod(get_parent_class($resource), 'toArray'))->getDeclaringClass()->getName();
+        $wrapped = $declaring === JsonResource::class ? app(ResourceAnalyzer::class)->wrappedClass($resource) : null;
+
+        return $wrapped !== null && is_subclass_of($wrapped, Model::class)
+            ? app(ModelAnalyzer::class)->serializedShape($wrapped)
+            : null;
     }
 
     protected function handleMacro(ClassType $class, Node\Expr\StaticCall $node): void

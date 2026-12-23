@@ -35,7 +35,7 @@ trait ParsesClassLikeDocBlock
             $scope = $this->scope->newChildScope();
             $scope->setMethodName($name);
             $scope->setEntityType(EntityType::METHOD_TYPE);
-            $scope->addReturnType($type, 0);
+            $scope->addReturnType($type, 0, declared: true);
 
             $methodResult = new MethodResult(
                 name: $scope->methodName(),
@@ -46,7 +46,7 @@ trait ParsesClassLikeDocBlock
             }
 
             foreach ($scope->returnTypes() as $returnType) {
-                $methodResult->addReturnType($returnType['type'], $returnType['lineNumber']);
+                $methodResult->addReturnType($returnType['type'], $returnType['lineNumber'], $returnType['declared']);
             }
 
             $result->addMethod($methodResult);

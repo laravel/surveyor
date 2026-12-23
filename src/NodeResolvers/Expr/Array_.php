@@ -2,11 +2,14 @@
 
 namespace Laravel\Surveyor\NodeResolvers\Expr;
 
+use Illuminate\Http\Resources\Json\JsonResource;
 use Laravel\Surveyor\NodeResolvers\AbstractResolver;
 use Laravel\Surveyor\NodeResolvers\Shared\ResolvesIgnoreMarkers;
 use Laravel\Surveyor\Result\VariableState;
 use Laravel\Surveyor\Types\ArrayType;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
+use Laravel\Surveyor\Types\IntType;
+use Laravel\Surveyor\Types\StringType;
 use Laravel\Surveyor\Types\Type;
 use PhpParser\Node;
 
@@ -32,6 +35,10 @@ class Array_ extends AbstractResolver
         foreach ($node->items as $item) {
             if ($item === null) {
                 continue;
+            }
+
+            if ($this->isResourceMerge($item)) {
+                return false;
             }
 
             if ($item->unpack) {
@@ -84,13 +91,14 @@ class Array_ extends AbstractResolver
     {
         $result = [];
         $ignored = $this->ignoredArrayItems($node);
+        $computedKeys = [];
 
         foreach ($node->items as $index => $item) {
             if ($item === null || isset($ignored[$index])) {
                 continue;
             }
 
-            if ($item->unpack) {
+            if ($item->unpack || $this->isResourceMerge($item)) {
                 $spreadValue = Type::collapseArrays($this->reflector->preferReturnedLiteral($item->value, $this->from($item->value)));
 
                 if ($spreadValue instanceof ArrayType) {
@@ -102,10 +110,56 @@ class Array_ extends AbstractResolver
                 continue;
             }
 
-            $result[$item->key->value ?? null] = $this->resolveItemValue($item);
+            $value = $this->resolveItemValue($item);
+
+            if ($item->key === null) {
+                $result[] = $value;
+
+                continue;
+            }
+
+            $key = $item->key->value ?? null;
+            $keyType = is_scalar($key) ? null : $this->from($item->key);
+            $key = is_scalar($key) ? $key : ($keyType->value ?? null);
+
+            if (is_scalar($key)) {
+                $result[$key] = $value;
+            } else {
+                $computedKeys[] = [$keyType, $value];
+            }
         }
 
-        return Type::array($result);
+        if ($computedKeys === []) {
+            return Type::array($result);
+        }
+
+        // One key nobody can name means any key may hold any of the values.
+        $isInt = fn ($type) => $type instanceof IntType;
+        $isString = fn ($type) => $type instanceof StringType;
+        $keyTypes = array_column($computedKeys, 0);
+
+        return Type::arrayShape(
+            match (true) {
+                array_filter(array_keys($result), is_string(...)) === [] && collect($keyTypes)->every($isInt) => Type::int(),
+                array_filter(array_keys($result), is_int(...)) === [] && collect($keyTypes)->every($isString) => Type::string(),
+                default => Type::union(Type::int(), Type::string()),
+            },
+            Type::either(...array_values($result), ...array_column($computedKeys, 1)),
+        );
+    }
+
+    /**
+     * A resource lifts the keys of $this->merge([...]) into the array around it.
+     */
+    protected function isResourceMerge(Node\ArrayItem $item): bool
+    {
+        return $item->key === null
+            && $item->value instanceof Node\Expr\MethodCall
+            && $item->value->var instanceof Node\Expr\Variable
+            && $item->value->var->name === 'this'
+            && $item->value->name instanceof Node\Identifier
+            && in_array($item->value->name->name, ['merge', 'mergeWhen', 'mergeUnless'], true)
+            && is_subclass_of($this->scope->entityName() ?? '', JsonResource::class);
     }
 
     protected function resolveItemValue(Node\ArrayItem $item): TypeContract

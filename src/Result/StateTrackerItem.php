@@ -473,7 +473,7 @@ class StateTrackerItem
 
         $newState = $this->add(
             $name,
-            Type::union(...array_map(fn ($state) => $state->type(), $states)),
+            Type::either(...array_map(fn ($state) => $state->type(), $states)),
             $node,
         );
 

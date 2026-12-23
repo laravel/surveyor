@@ -240,11 +240,12 @@ class Scope
         return $block;
     }
 
-    public function addReturnType(Type $returnType, int $lineNumber): void
+    public function addReturnType(Type $returnType, int $lineNumber, bool $declared = false): void
     {
         $this->returnTypes[] = [
             'type' => $returnType,
             'lineNumber' => $lineNumber,
+            'declared' => $declared,
         ];
     }
 

@@ -10,11 +10,13 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Application;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Http\Resources\Json\ResourceCollection;
 use Illuminate\Support\Facades\Facade;
 use Laravel\Surveyor\Analysis\Scope;
 use Laravel\Surveyor\Analyzed\ClassLikeResult;
 use Laravel\Surveyor\Analyzed\MethodResult;
 use Laravel\Surveyor\Analyzer\AnalyzedCache;
+use Laravel\Surveyor\Analyzer\ResourceAnalyzer;
 use Laravel\Surveyor\Concerns\LazilyLoadsDependencies;
 use Laravel\Surveyor\Debug\Debug;
 use Laravel\Surveyor\Support\Util;
@@ -22,6 +24,7 @@ use Laravel\Surveyor\Types\ArrayShapeType;
 use Laravel\Surveyor\Types\ArrayType;
 use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
+use Laravel\Surveyor\Types\MixedType;
 use Laravel\Surveyor\Types\TemplateTagType;
 use Laravel\Surveyor\Types\Type;
 use Laravel\Surveyor\Types\UnionType;
@@ -246,6 +249,21 @@ class Reflector
             };
         }
 
+        // JsonResource documents its $resource as mixed, while each resource says which class it wraps.
+        if ($name === 'resource' && $this->inheritsUntypedResource($reflection)) {
+            $documented = $reflection->getDocComment()
+                ? $this->getDocBlockParser()->parseProperties($reflection->getDocComment())
+                : [];
+
+            if (isset($documented[$name])) {
+                return $documented[$name]['type'];
+            }
+
+            $wrapped = app(ResourceAnalyzer::class)->wrappedClass($reflection->getName());
+
+            return $wrapped === null ? Type::mixed() : new ClassType($wrapped);
+        }
+
         if ($reflection->hasProperty($name)) {
             $propertyReflection = $reflection->getProperty($name);
 
@@ -305,6 +323,13 @@ class Reflector
         }
 
         return null;
+    }
+
+    protected function inheritsUntypedResource(ReflectionClass $reflection): bool
+    {
+        return $reflection->isSubclassOf(JsonResource::class)
+            && ! $reflection->isSubclassOf(ResourceCollection::class)
+            && $reflection->getProperty('resource')->getDeclaringClass()->getName() === JsonResource::class;
     }
 
     public function constantType(string $constant, ClassType|string $class, ?Node $node = null): ?TypeContract
@@ -441,6 +466,14 @@ class Reflector
                 }
             }
 
+            if (count($returnTypes) === 0 && $this->inheritsUntypedResource($reflection)) {
+                $wrapped = app(ResourceAnalyzer::class)->wrappedClass($reflection->getName());
+
+                if ($wrapped !== null) {
+                    array_push($returnTypes, ...$this->methodReturnType(new ClassType($wrapped), $method, $node));
+                }
+            }
+
             // Resource class names omit their response data. Preserve the analyzed
             // shape, including when its helper has not been visited yet, without
             // replacing the generic contracts of unrelated methods.
@@ -458,8 +491,13 @@ class Reflector
 
                 if ($inferred !== null && $this->containsResourceType($inferred)) {
                     $returnTypes[] = $inferred;
-                    $returnTypes = [Type::collapse(Type::union(...$returnTypes))];
+                    $described = Type::union(...$returnTypes);
+                    $returnTypes = [$described instanceof UnionType ? $described->reconcile() : $described];
                 }
+            }
+
+            if ($methodReflection !== null && $this->saysLittle($returnTypes) && $inferred = $this->typeFromBody($methodReflection)) {
+                return [$inferred];
             }
 
             if (count($returnTypes) > 0) {
@@ -478,6 +516,41 @@ class Reflector
                 $this->setScope($scopeToRestore);
             }
         }
+    }
+
+    /**
+     * @param  list<TypeContract>  $returnTypes
+     */
+    protected function saysLittle(array $returnTypes): bool
+    {
+        $type = $returnTypes === [] ? Type::mixed() : Type::union(...$returnTypes);
+
+        return $type instanceof MixedType
+            || ($type instanceof ArrayType && $type->value === [] && ! $type->isKnownEmpty())
+            || ($type instanceof ArrayShapeType && $type->valueType instanceof MixedType);
+    }
+
+    /**
+     * What a method's body returns, for one whose declaration doesn't say.
+     * Packages are left out: their bodies are written for every app, so they
+     * rarely say more than the declaration does.
+     */
+    protected function typeFromBody(ReflectionMethod $method): ?TypeContract
+    {
+        $path = $method->getFileName();
+
+        // A method that calls itself has no answer of its own to build on yet.
+        if ($method->getName() === $this->scope->methodName() && $method->class === $this->scope->entityName()) {
+            return null;
+        }
+
+        if ($method->isAbstract() || ! $path || str_contains($path, DIRECTORY_SEPARATOR.'vendor'.DIRECTORY_SEPARATOR)) {
+            return null;
+        }
+
+        $type = $this->analyzedMethod($method)?->returnType();
+
+        return $type === null || $this->saysLittle([$type]) ? null : $type;
     }
 
     protected function containsResourceType(TypeContract $type): bool
@@ -858,8 +931,13 @@ class Reflector
 
     public function paramType(Node\Param $node, string $className, string $methodName): ?TypeContract
     {
-        $reflection = $this->reflectClass($className);
-        $methodReflection = $reflection->getMethod($methodName);
+        try {
+            $methodReflection = $this->reflectClass($className)->getMethod($methodName);
+        } catch (Throwable $e) {
+            Debug::error($e, 'Reflecting a parameter');
+
+            return null;
+        }
 
         if ($docBlock = $methodReflection->getDocComment()) {
             $result = $this->getDocBlockParser()->parseParam($docBlock, $node->var->name);

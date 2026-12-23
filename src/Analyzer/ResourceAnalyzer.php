@@ -30,6 +30,9 @@ class ResourceAnalyzer
     /** @var array<string, ResourceResponse|JsonApiResourceResponse> */
     protected array $responses = [];
 
+    /** @var array<string, class-string|null> */
+    protected array $wrapped = [];
+
     public function __construct(
         protected Reflector $reflector,
         protected Analyzer $analyzer,
@@ -48,7 +51,7 @@ class ResourceAnalyzer
     {
         $this->reflector->setScope($scope);
 
-        $modelClass = $this->resolveModelClass($resource, $result, $scope);
+        $modelClass = $this->resolveModelClass($resource);
 
         if (! $modelClass || ! class_exists($modelClass)) {
             return;
@@ -211,14 +214,23 @@ class ResourceAnalyzer
             : null;
     }
 
-    protected function resolveModelClass(string $resource, ClassLikeResult $result, Scope $scope): ?string
+    protected function resolveModelClass(string $resource): ?string
     {
-        return $this->resolveFromMixin($resource)
+        return $this->resolveFromMixin($resource, Model::class)
             ?? $this->resolveFromConstructor($resource)
             ?? $this->resolveFromNamingConvention($resource);
     }
 
-    protected function resolveFromMixin(string $resource): ?string
+    /**
+     * The class a resource wraps, which its mixin may say is something other than a model.
+     */
+    public function wrappedClass(string $resource): ?string
+    {
+        return $this->wrapped[$resource] ??= $this->resolveFromMixin($resource)
+            ?? $this->resolveModelClass($resource);
+    }
+
+    protected function resolveFromMixin(string $resource, ?string $subclassOf = null): ?string
     {
         try {
             $reflection = new ReflectionClass($resource);
@@ -234,7 +246,7 @@ class ResourceAnalyzer
                 if ($mixin instanceof ClassType) {
                     $resolved = $mixin->resolved();
 
-                    if (class_exists($resolved) && is_subclass_of($resolved, Model::class)) {
+                    if (class_exists($resolved) && ($subclassOf === null || is_subclass_of($resolved, $subclassOf))) {
                         return $resolved;
                     }
                 }
