@@ -358,7 +358,7 @@ class Reflector
             return $wrapped === null ? Type::mixed() : new ClassType($wrapped);
         }
 
-        if ($reflection->hasProperty($name)) {
+        if ($reflection->hasProperty($name) && ! $this->goesThroughMagicGet($reflection, $name)) {
             $propertyReflection = $reflection->getProperty($name);
 
             if (
@@ -426,6 +426,31 @@ class Reflector
         }
 
         return null;
+    }
+
+    /**
+     * PHP hands a property the caller can't see to __get(), so $boat->hidden is
+     * the column of that name and not the list Eloquent keeps in $hidden.
+     */
+    protected function goesThroughMagicGet(ReflectionClass $reflection, string $name): bool
+    {
+        $property = $reflection->getProperty($name);
+
+        if ($property->isPublic() || ! $reflection->hasMethod('__get')) {
+            return false;
+        }
+
+        $caller = $this->scope->entityName();
+
+        if ($caller === null) {
+            return true;
+        }
+
+        $declaring = $property->getDeclaringClass()->getName();
+
+        return $property->isPrivate()
+            ? $caller !== $declaring
+            : ! is_a($caller, $declaring, true) && ! is_a($declaring, $caller, true);
     }
 
     /**

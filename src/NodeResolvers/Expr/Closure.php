@@ -14,19 +14,11 @@ class Closure extends AbstractResolver
 
     public function resolve(Node\Expr\Closure $node)
     {
-        $this->rememberClosure($node);
+        $returnType = $this->resolveClosureReturnType($node) ?? Type::mixed();
 
-        foreach ($node->stmts as $stmt) {
-            $this->from($stmt);
-        }
+        $this->rememberClosure($node, $returnType);
 
-        $returnTypes = $this->scope->returnTypes();
-
-        if ($node->returnType) {
-            $returnTypes[] = ['type' => $this->from($node->returnType), 'declared' => true];
-        }
-
-        return Type::callable([], Type::returned($returnTypes));
+        return Type::callable([], $returnType);
     }
 
     public function scope(): Scope
