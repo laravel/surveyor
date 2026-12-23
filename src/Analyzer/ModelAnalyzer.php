@@ -14,6 +14,10 @@ use Illuminate\Database\Eloquent\Casts\AsEnumCollection;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelInspector;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\MorphPivot;
+use Illuminate\Database\Eloquent\Relations\MorphToMany;
+use Illuminate\Database\Eloquent\Relations\Pivot;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
 use Laravel\Surveyor\Analysis\Scope;
@@ -21,6 +25,7 @@ use Laravel\Surveyor\Analyzed\ClassLikeResult;
 use Laravel\Surveyor\Analyzed\IgnoreMarker;
 use Laravel\Surveyor\Analyzed\MethodResult;
 use Laravel\Surveyor\Analyzed\PropertyResult;
+use Laravel\Surveyor\Debug\Debug;
 use Laravel\Surveyor\Reflector\Reflector;
 use Laravel\Surveyor\Support\Markers;
 use Laravel\Surveyor\Types\ArrayType;
@@ -259,6 +264,64 @@ class ModelAnalyzer
         return $shape === [] && ! $result->hasUnknownColumns()
             ? null
             : (new ArrayType($shape))->withUnknownKeys($result->hasUnknownColumns());
+    }
+
+    /**
+     * What a many-to-many relation adds to each related model, under the name
+     * it goes by: `pivot`, unless the relation renames it.
+     *
+     * @param  class-string<Model>  $model
+     */
+    public function pivotShape(string $model, string $relation): ?ArrayType
+    {
+        try {
+            $related = (new $model)->{$relation}();
+
+            if (! $related instanceof BelongsToMany) {
+                return null;
+            }
+
+            $accessor = $related->getPivotAccessor();
+            $visible = $related->getRelated()->getVisible();
+
+            if (in_array($accessor, $related->getRelated()->getHidden(), true) || ($visible !== [] && ! in_array($accessor, $visible, true))) {
+                return null;
+            }
+
+            $columns = [
+                $related->getForeignPivotKeyName(),
+                $related->getRelatedPivotKeyName(),
+                ...($related instanceof MorphToMany ? [$related->getMorphType()] : []),
+                ...$related->getPivotColumns(),
+            ];
+            $class = $related->getPivotClass();
+            $pivot = new $class;
+            $schema = $related->getParent()->getConnection()->getSchemaBuilder()->getColumns($related->getTable());
+        } catch (Throwable $e) {
+            Debug::error($e, 'Reading the pivot of a relation');
+
+            return null;
+        }
+
+        $known = in_array($class, [Pivot::class, MorphPivot::class], true) ? [] : $this->serializedShape($class, withRelations: false)->value ?? [];
+        $types = array_column($schema, null, 'name');
+        $shape = [];
+
+        foreach (array_filter($columns, is_string(...)) as $column) {
+            if (in_array($column, $pivot->getHidden(), true)) {
+                continue;
+            }
+
+            $shape[$column] = $known[$column] ?? (isset($types[$column])
+                ? $this->resolveNonCast($types[$column]['type'])->nullable($types[$column]['nullable'])
+                : Type::mixed());
+        }
+
+        foreach ($pivot->getAppends() as $appended) {
+            $shape[$appended] = $known[$appended] ?? Type::mixed();
+        }
+
+        return new ArrayType([$accessor => new ArrayType($shape)]);
     }
 
     /**

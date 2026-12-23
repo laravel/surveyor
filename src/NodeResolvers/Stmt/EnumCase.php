@@ -3,13 +3,16 @@
 namespace Laravel\Surveyor\NodeResolvers\Stmt;
 
 use Laravel\Surveyor\NodeResolvers\AbstractResolver;
+use Laravel\Surveyor\Types\ClassType;
 use PhpParser\Node;
 
 class EnumCase extends AbstractResolver
 {
     public function resolve(Node\Stmt\EnumCase $node)
     {
-        $this->scope->addCase($node->name, $node->expr === null ? null : $this->from($node->expr));
+        $enum = $this->scope->entityName();
+
+        $this->scope->addCase($node->name, $enum === null ? null : new ClassType($enum));
 
         return null;
     }
