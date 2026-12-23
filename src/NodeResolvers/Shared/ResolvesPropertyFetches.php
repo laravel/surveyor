@@ -96,7 +96,7 @@ trait ResolvesPropertyFetches
             ? $enum->value.'::'.$node->var->name->name
             : null;
 
-        return $constant !== null && defined($constant) ? Type::from(constant($constant)->{$node->name->name}) : null;
+        return $constant !== null && defined($constant) ? Type::ofValue(constant($constant)->{$node->name->name}) : null;
     }
 
     protected function propertyTypeForName(TypeContract $name, ClassType|string $class, Node $node): TypeContract

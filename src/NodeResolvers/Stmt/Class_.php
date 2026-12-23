@@ -112,7 +112,7 @@ class Class_ extends AbstractResolver
             }
 
             foreach ($reflection->getConstants() as $key => $value) {
-                $this->scope->addConstant($key, Type::from($value));
+                $this->scope->addConstant($key, Type::ofValue($value));
             }
         }
     }
