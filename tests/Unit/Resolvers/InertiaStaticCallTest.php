@@ -397,3 +397,39 @@ class ChainedPropsController
         expect($render->data->value['page']->data->value)->toBe('cursor');
     });
 });
+
+it('remembers what a method hands to Inertia::share(), however deep in its body', function () {
+    $path = createPhpFixture('namespace App;
+
+use Inertia\Inertia;
+
+class ShareFixture
+{
+    public function handle($request, \Closure $next)
+    {
+        if ($request) {
+            Inertia::share(["banner" => "Sale", "until" => fn (): int => 3]);
+            Inertia::share("cart.total", 12);
+        }
+
+        Inertia::shareOnce("countries", fn () => ["NL"]);
+
+        return $next($request);
+    }
+
+    public function unreadable($props) { Inertia::share($props); }
+
+    public function nothing() { return 1; }
+}');
+
+    $result = app(Analyzer::class)->analyze($path)->result();
+    $shared = $result->getMethod('handle')->sharedProps();
+
+    expect(array_keys($shared->value))->toBe(['banner', 'until', 'cart', 'countries'])
+        ->and(describeType($shared->value['banner']))->toBe('string')
+        ->and(describeType($shared->value['cart']))->toBe('{total: int}')
+        ->and($shared->value['countries'])->toBeInstanceOf(InertiaProp::class)
+        ->and($shared->hasUnknownKeys())->toBeFalse()
+        ->and($result->getMethod('unreadable')->sharedProps()->hasUnknownKeys())->toBeTrue()
+        ->and($result->getMethod('nothing')->sharedProps())->toBeNull();
+});

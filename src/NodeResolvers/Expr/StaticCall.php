@@ -11,6 +11,7 @@ use Illuminate\Validation\Rule as ValidationRule;
 use Illuminate\Validation\Rules\Enum as EnumRule;
 use Illuminate\Validation\Rules\In as InRule;
 use Laravel\Surveyor\Analysis\Condition;
+use Laravel\Surveyor\Analyzed\MethodResult;
 use Laravel\Surveyor\Analyzer\ModelAnalyzer;
 use Laravel\Surveyor\Analyzer\ResourceAnalyzer;
 use Laravel\Surveyor\NodeResolvers\AbstractResolver;
@@ -252,6 +253,12 @@ class StaticCall extends AbstractResolver
             ];
         }
 
+        if (in_array($method, ['share', 'shareOnce'], true)) {
+            $this->rememberSharedProps($method, $node);
+
+            return [];
+        }
+
         $propClass = match ($method) {
             'defer' => 'Inertia\\DeferProp',
             'optional' => 'Inertia\\OptionalProp',
@@ -278,6 +285,39 @@ class StaticCall extends AbstractResolver
         }
 
         return [];
+    }
+
+    protected function rememberSharedProps(string $method, Node\Expr\StaticCall $node): void
+    {
+        for ($scope = $this->scope; $scope !== null; $scope = $scope->parent()) {
+            if ($scope->result() instanceof MethodResult) {
+                break;
+            }
+        }
+
+        if ($scope === null || $node->getArgs() === []) {
+            return;
+        }
+
+        [$first, $second] = [...$node->getArgs(), null];
+        $props = $this->from($first->value);
+
+        if ($props instanceof StringType && $props->value !== null) {
+            $value = $second === null ? Type::null() : $this->from($second->value);
+
+            if ($method === 'shareOnce') {
+                $value = new InertiaProp('Inertia\\OnceProp', $this->resolveClosureReturnType($second->value) ?? Type::mixed());
+            }
+
+            // Inertia reads a dotted name as a path.
+            foreach (array_reverse(explode('.', $props->value)) as $key) {
+                $value = new ArrayType([$key => $value]);
+            }
+
+            $props = $value;
+        }
+
+        $scope->result()->addSharedProps($props instanceof ArrayType ? $props : (new ArrayType([]))->withUnknownKeys());
     }
 
     protected function handleViewEntity(string $method, Node\Expr\StaticCall $node): array

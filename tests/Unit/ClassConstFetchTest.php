@@ -49,3 +49,23 @@ it('still resolves the instance a container call makes from Foo::class', functio
     expect($type->resolved())->toBe(User::class);
     expect($type->isClassString())->toBeFalse();
 });
+
+it('keeps the declared type of a method that returns another class\'s array constant', function () {
+    require_once createPhpFixture('namespace App\Constants;
+
+class ShopFixture
+{
+    public const TAGS = ["new"];
+}');
+
+    require_once createPhpFixture('namespace App\Constants;
+
+class CatalogFixture
+{
+    /** @return array{tags: array<int, string>} */
+    public static function other(): array { return ["tags" => ShopFixture::TAGS]; }
+}');
+
+    expect(returnTypesOf('public function tags() { return CatalogFixture::other(); }', 'use App\Constants\CatalogFixture;'))
+        ->toBe(['tags' => '{tags: array<int, string>}']);
+});
