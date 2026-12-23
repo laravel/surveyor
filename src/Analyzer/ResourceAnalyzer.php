@@ -161,7 +161,8 @@ class ResourceAnalyzer
             resourceClass: $response->resourceClass,
             data: $response->payload(),
             isCollection: true,
-            wrap: $response->wrap,
+            // Laravel asks the collection for its key, not the resource inside it.
+            wrap: $this->resolveWrapKey(AnonymousResourceCollection::class),
             additional: $response->additional,
             responseClass: AnonymousResourceCollection::class,
             preserveKeys: $this->preservesKeys($response->resourceClass),
