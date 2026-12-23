@@ -2,6 +2,7 @@
 
 namespace Laravel\Surveyor\Reflector;
 
+use Closure;
 use DateInterval;
 use DatePeriod;
 use DateTimeInterface;
@@ -29,6 +30,7 @@ use Laravel\Surveyor\Types\TemplateTagType;
 use Laravel\Surveyor\Types\Type;
 use Laravel\Surveyor\Types\UnionType;
 use PhpParser\Node;
+use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\CallLike;
 use PhpParser\Node\Stmt\TraitUse;
 use ReflectionClass;
@@ -65,6 +67,9 @@ class Reflector
      */
     protected ?WeakMap $analyzedEarly = null;
 
+    /** @var array{0: Node, 1: Closure}|null */
+    protected ?array $argumentReader = null;
+
     /** @var array<string, list<string>> */
     protected array $cachedTraitUseDocBlocks = [];
 
@@ -72,6 +77,48 @@ class Reflector
     {
         $this->scope = $scope;
         $this->getDocBlockParser()->setScope($scope);
+    }
+
+    /**
+     * Runs a lookup for a call whose arguments can be read, so that a template
+     * bound to one of them can be told. The reader takes an argument and, for a
+     * callback, the types it is called with.
+     *
+     * @template TResult
+     *
+     * @param  Closure(Expr, list<TypeContract>|null): ?TypeContract  $reader
+     * @param  Closure(): TResult  $lookup
+     * @return TResult
+     */
+    public function readingArguments(Node $call, Closure $reader, Closure $lookup): mixed
+    {
+        $previous = $this->argumentReader;
+        $this->argumentReader = [$call, $reader];
+
+        try {
+            return $lookup();
+        } finally {
+            $this->argumentReader = $previous;
+        }
+    }
+
+    /**
+     * @param  list<TypeContract>|null  $calledWith
+     */
+    public function argumentType(Node $call, Expr $argument, ?array $calledWith = null): ?TypeContract
+    {
+        // Looking up one call can start on another, whose arguments belong to another scope.
+        if ($this->argumentReader === null || $this->argumentReader[0] !== $call) {
+            return null;
+        }
+
+        $scope = $this->scope;
+
+        try {
+            return $this->argumentReader[1]($argument, $calledWith);
+        } finally {
+            $this->setScope($scope);
+        }
     }
 
     public function functionReturnType(string $name, ?Node $node = null): array
@@ -96,7 +143,7 @@ class Reflector
 
             array_push(
                 $returnTypes,
-                ...$this->getDocBlockParser()->parseReturn($reflection->getDocComment(), $node),
+                ...$this->getDocBlockParser()->parseReturn($reflection->getDocComment(), $node, $this->argumentType(...)),
             );
         }
 
@@ -460,7 +507,7 @@ class Reflector
                     }
 
                     if ($mixinReflection->hasMethod($method)) {
-                        array_push($returnTypes, ...$this->methodReturnType($mixin->value, $method, $node));
+                        array_push($returnTypes, ...$this->methodReturnType($mixin, $method, $node));
                         break;
                     }
                 }
@@ -629,12 +676,12 @@ class Reflector
     }
 
     /**
-     * @phpstan-assert-if-true Node\Expr\MethodCall $node
+     * @phpstan-assert-if-true Expr\MethodCall $node
      */
     protected function isCalledOnThis(Node $node): bool
     {
-        return $node instanceof Node\Expr\MethodCall
-            && $node->var instanceof Node\Expr\Variable
+        return $node instanceof Expr\MethodCall
+            && $node->var instanceof Expr\Variable
             && $node->var->name === 'this';
     }
 
@@ -990,7 +1037,7 @@ class Reflector
             return [];
         }
 
-        return $this->getDocBlockParser()->parseReturn($docBlock, $node);
+        return $this->getDocBlockParser()->parseReturn($docBlock, $node, $this->argumentType(...));
     }
 
     /**
@@ -1045,9 +1092,9 @@ class Reflector
     protected function macroName(Node $node): ?string
     {
         $name = match (true) {
-            $node instanceof Node\Expr\MethodCall,
-            $node instanceof Node\Expr\NullsafeMethodCall,
-            $node instanceof Node\Expr\StaticCall => $node->name,
+            $node instanceof Expr\MethodCall,
+            $node instanceof Expr\NullsafeMethodCall,
+            $node instanceof Expr\StaticCall => $node->name,
             default => null,
         };
 

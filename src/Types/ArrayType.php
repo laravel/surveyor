@@ -62,6 +62,22 @@ class ArrayType extends AbstractType implements Contracts\Type
         return $copy;
     }
 
+    /**
+     * As array_merge_recursive() joins the two, which keeps both sides of a nested array.
+     */
+    public function mergedWith(ArrayType $other): self
+    {
+        $merged = $this->value;
+
+        foreach ($other->value as $key => $type) {
+            $merged[$key] = ($merged[$key] ?? null) instanceof self && $type instanceof self
+                ? $merged[$key]->mergedWith($type)
+                : $type;
+        }
+
+        return (new self($merged))->withUnknownKeys($this->open || $other->hasUnknownKeys());
+    }
+
     public function hasUnknownKeys(): bool
     {
         return $this->open;
