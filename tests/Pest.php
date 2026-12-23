@@ -54,12 +54,12 @@ uses(TestCase::class)
 
 /**
  * Forget what earlier tests analyzed, except the files in vendor/: they are the
- * same for every test and slow to read again. CI forgets those too, so a result
- * that only holds on a warm cache still fails there.
+ * same for every test and slow to read again. SURVEYOR_COLD_TESTS=1 forgets
+ * those too, which shows results that only hold on a warm cache.
  */
 function forgetAnalysis(): void
 {
-    if (getenv('CI') !== false) {
+    if (getenv('SURVEYOR_COLD_TESTS')) {
         AnalyzedCache::clear();
 
         return;

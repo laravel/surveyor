@@ -47,4 +47,7 @@ jobs:
                   composer update --prefer-dist --no-interaction --no-progress --with="illuminate/contracts:^${{ matrix.laravel }}"
 
             - name: Execute tests
+              env:
+                  # Pull requests keep vendor results between tests, which is far quicker.
+                  SURVEYOR_COLD_TESTS: ${{ github.event_name != 'pull_request' && '1' || '' }}
               run: vendor/bin/pest --parallel

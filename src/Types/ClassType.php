@@ -42,6 +42,11 @@ class ClassType extends AbstractType implements Contracts\Type
         return $this->contents;
     }
 
+    public function constructorArguments(): array
+    {
+        return $this->constructorArguments;
+    }
+
     protected bool $classString = false;
 
     /**
@@ -58,11 +63,6 @@ class ClassType extends AbstractType implements Contracts\Type
     public function isClassString(): bool
     {
         return $this->classString;
-    }
-
-    public function constructorArguments(): array
-    {
-        return $this->constructorArguments;
     }
 
     public function setGenericTypes(array $genericTypes): self
