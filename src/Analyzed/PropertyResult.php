@@ -21,6 +21,7 @@ class PropertyResult
         ?IgnoreMarker $ignore = null,
         public readonly bool $hidden = false,
         public readonly bool $appended = true,
+        public readonly ?PropertyResult $column = null,
     ) {
         $this->ignore = $ignore;
     }

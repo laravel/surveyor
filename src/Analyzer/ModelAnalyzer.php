@@ -83,25 +83,25 @@ class ModelAnalyzer
                 'MorphedByMany',
             ]);
 
-            if ($isCollection) {
-                $type = Type::arrayShape(Type::int(), new ClassType($relation['related']));
-                $result->addProperty(new PropertyResult(
-                    $relation['name'],
-                    $type,
-                    modelRelation: true,
-                    ignore: $this->inheritedMarker($model, $result, $relation['name']),
-                ));
-                $scope->state()->properties()->addManually($relation['name'], $type, 0, 0, 0, 0);
-            } else {
-                // A singular relation has nothing to return when the related
-                // record is missing, whatever the foreign key says.
-                $type = (new ClassType($relation['related']))->nullable();
-                $result->addProperty(new PropertyResult(
-                    $relation['name'],
-                    $type,
-                    modelRelation: true,
-                    ignore: $this->inheritedMarker($model, $result, $relation['name']),
-                ));
+            // A singular relation has nothing to return when the related
+            // record is missing, whatever the foreign key says.
+            $type = $isCollection
+                ? Type::arrayShape(Type::int(), new ClassType($relation['related']))
+                : (new ClassType($relation['related']))->nullable();
+
+            $column = $result->property($relation['name']);
+            $sharesName = $column !== null && $column->modelAttribute;
+
+            $result->addProperty(new PropertyResult(
+                $relation['name'],
+                $type,
+                modelRelation: true,
+                ignore: $this->inheritedMarker($model, $result, $relation['name']),
+                column: $sharesName ? $column : null,
+            ));
+
+            // Reading the property gives the column, and only JSON prefers the relation.
+            if (! $sharesName) {
                 $scope->state()->properties()->addManually($relation['name'], $type, 0, 0, 0, 0);
             }
 
@@ -159,14 +159,19 @@ class ModelAnalyzer
             }
 
             if ($property->modelRelation && ! $withRelations) {
+                $property = $property->column;
+            }
+
+            if ($property?->type === null) {
                 continue;
             }
 
             if ($property->modelRelation) {
                 $name = $model::$snakeAttributes ? Str::snake($property->name) : $property->name;
+                $column = $shape[$name] ?? $property->column?->type;
 
                 // A loaded relation takes the place of a column with the same name.
-                $shape[$name] = isset($shape[$name]) ? Type::either($shape[$name], $property->type->required()) : $property->type->optional();
+                $shape[$name] = $column !== null ? Type::either($column, $property->type->required()) : $property->type->optional();
             } elseif ($property->modelAttribute && ! $property->hidden) {
                 $shape[$property->name] = $property->appended ? $property->type : $property->type->optional();
             }
