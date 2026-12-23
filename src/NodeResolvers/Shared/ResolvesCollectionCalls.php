@@ -47,6 +47,7 @@ trait ResolvesCollectionCalls
         return match ($method) {
             'mapInto' => $this->collectionOf($collection, $key, $this->instanceNamedBy($first)),
             'mapWithKeys' => $this->collectionFromParts($collection, $callback($value, $key), $key),
+            'transform' => $this->collectionOf($collection, $key, $callback($value, $key) ?? Type::mixed()),
             'map', 'flatMap' => $this->resultWithCallback($collection, $method, $key, $value, fn () => $callback($value, $key)),
             'max', 'min', 'sum', 'avg', 'average' => $this->resultWithCallback($collection, $method, $key, $value, fn () => match (true) {
                 $first === null => $value,
@@ -161,6 +162,34 @@ trait ResolvesCollectionCalls
             'withQueryString', 'appends', 'withPath', 'setPath', 'fragment', 'onEachSide' => $paginator,
             default => null,
         };
+    }
+
+    /**
+     * transform() and through() change the object they are called on, so a
+     * variable holding it, or the paginator around it, has new contents too.
+     */
+    protected function rememberInPlaceChange(ClassType $var, string $method, TypeContract $result, Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall $node): void
+    {
+        if (! $result instanceof ClassType || ! ($method === 'transform' ? Iterables::isCollection($var) : $method === 'through' && Paginators::isPaginator($var))) {
+            return;
+        }
+
+        $holder = $node->var;
+
+        if ($holder instanceof Node\Expr\MethodCall && $holder->name instanceof Node\Identifier && $holder->name->name === 'getCollection') {
+            $holder = $holder->var;
+            $paginator = $this->from($holder);
+
+            if (! Paginators::isPaginator($paginator)) {
+                return;
+            }
+
+            $result = (new ClassType($paginator->value))->setGenericTypes([Type::int(), Iterables::parts($result)[1]]);
+        }
+
+        if ($holder instanceof Node\Expr\Variable && is_string($holder->name) && $holder->name !== 'this') {
+            $this->scope->state()->add($holder, $result);
+        }
     }
 
     /**

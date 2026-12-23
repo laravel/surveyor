@@ -3,6 +3,7 @@
 namespace Laravel\Surveyor\NodeResolvers\Stmt;
 
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Validation\ValidationRuleParser;
 use Laravel\Surveyor\Analysis\EntityType;
 use Laravel\Surveyor\Analysis\Scope;
@@ -13,9 +14,13 @@ use Laravel\Surveyor\NodeResolvers\AbstractResolver;
 use Laravel\Surveyor\NodeResolvers\Shared\ResolvesIgnoreMarkers;
 use Laravel\Surveyor\Support\ValidationRules;
 use Laravel\Surveyor\Types\ArrayType;
+use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
+use Laravel\Surveyor\Types\Entities\JsonResponse as JsonResponseType;
+use Laravel\Surveyor\Types\MixedType;
 use Laravel\Surveyor\Types\StringType;
 use Laravel\Surveyor\Types\Type;
+use Laravel\Surveyor\Types\UnionType;
 use PhpParser\Node;
 
 class ClassMethod extends AbstractResolver
@@ -82,6 +87,10 @@ class ClassMethod extends AbstractResolver
         $isFormRequestRules = in_array(FormRequest::class, $this->scope->parent()->extends()) && $this->scope->methodName() === 'rules';
 
         foreach ($this->scope->returnTypes() as $returnType) {
+            if (! $returnType['declared']) {
+                $returnType['type'] = $this->orUnknownJson($returnType['type']);
+            }
+
             $this->scope->result()->addReturnType($returnType['type'], $returnType['lineNumber'], $returnType['declared']);
 
             if ($isFormRequestRules && Type::is($returnType['type'], ArrayType::class)) {
@@ -110,6 +119,24 @@ class ClassMethod extends AbstractResolver
         }
 
         return $this->scope->parent();
+    }
+
+    /**
+     * A response whose data can't be read still has data. Kept as a bare class
+     * it would give way to the other returns, as if they were all there is.
+     */
+    protected function orUnknownJson(TypeContract $type): TypeContract
+    {
+        if ($type instanceof UnionType) {
+            return Type::either(...array_map($this->orUnknownJson(...), $type->types));
+        }
+
+        $isBare = fn (TypeContract $type) => $type::class === ClassType::class && $type->resolved() === JsonResponse::class;
+        $declared = array_column(array_filter($this->scope->returnTypes(), fn ($returnType) => $returnType['declared']), 'type');
+
+        return $isBare($type) || ($type instanceof MixedType && count($declared) === 1 && $isBare($declared[0]))
+            ? new JsonResponseType(Type::mixed())
+            : $type;
     }
 
     protected function parseSubRule(TypeContract $subRule)

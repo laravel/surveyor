@@ -2,6 +2,7 @@
 
 namespace Laravel\Surveyor\NodeResolvers\Shared;
 
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Laravel\Surveyor\Support\Iterables;
 use Laravel\Surveyor\Types\ArrayShapeType;
@@ -116,7 +117,7 @@ trait ResolvesClosureReturnTypes
             || $declared instanceof ArrayShapeType
             || $declared instanceof UnionType
             || Iterables::isCollection($declared)
-            || ($declared instanceof ClassType && is_a($declared->resolved(), JsonResource::class, true));
+            || ($declared instanceof ClassType && (is_a($declared->resolved(), JsonResource::class, true) || $declared->resolved() === JsonResponse::class));
     }
 
     /**

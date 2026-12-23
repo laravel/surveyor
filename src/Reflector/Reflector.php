@@ -14,6 +14,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Foundation\Application;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Http\Resources\Json\ResourceCollection;
 use Illuminate\Support\Facades\Facade;
@@ -584,21 +585,22 @@ class Reflector
             $methodScope = $this->classScope($this->scope);
 
             if ($methodScope === null && $methodReflection !== null
-                && $methodReflection->getFileName() === $reflection->getFileName() && $this->mayReturnResource($returnTypes)) {
+                && $methodReflection->getFileName() === $reflection->getFileName()
+                && ($this->mayReturnResource($returnTypes) || ($this->containsJsonResponse($returnTypes) && ! Util::isVendorPath($reflection->getFileName() ?: '')))) {
                 $methodScope = $this->analyzedClassScope($reflection);
             }
 
             if ($methodScope?->result()?->name() === $reflection->getName() && $methodReflection !== null) {
                 $analyzedMethod = $methodScope->result()->getMethod($method);
 
-                if ($analyzedMethod === null && $this->containsResourceType(Type::union(...$returnTypes))
+                if ($analyzedMethod === null && ($this->containsResourceType(Type::union(...$returnTypes)) || $this->containsJsonResponse($returnTypes))
                     && $methodReflection->getDeclaringClass()->getName() === $reflection->getName()) {
                     $analyzedMethod = $this->analyzeMethodNow($methodReflection, $methodScope);
                 }
 
                 $inferred = $analyzedMethod?->returnType();
 
-                if ($inferred !== null && $this->containsResourceType($inferred)) {
+                if ($inferred !== null && ($this->containsResourceType($inferred) || $this->containsJsonResponse([$inferred]))) {
                     $returnTypes[] = $inferred;
                     $described = Type::union(...$returnTypes);
                     $returnTypes = [$described instanceof UnionType ? $described->reconcile() : $described];
@@ -837,6 +839,17 @@ class Reflector
         } finally {
             $this->setScope($scope);
         }
+    }
+
+    protected function containsJsonResponse(array $types): bool
+    {
+        foreach ($types as $type) {
+            if ($type instanceof UnionType ? $this->containsJsonResponse($type->types) : $type instanceof ClassType && $type->resolved() === JsonResponse::class) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     protected function containsResourceType(TypeContract $type): bool

@@ -22,7 +22,7 @@ use PhpParser\Node;
 
 trait ResolvesMethodCalls
 {
-    use AddsValidationRules, LazilyLoadsDependencies, ResolvesArraySubsets, ResolvesCollectionCalls, ResolvesHigherOrderCalls, ResolvesJsonResponses, ResolvesResourceConditionals;
+    use AddsValidationRules, LazilyLoadsDependencies, ResolvesArraySubsets, ResolvesCollectionCalls, ResolvesHigherOrderCalls, ResolvesInertiaProps, ResolvesJsonResponses, ResolvesResourceConditionals;
 
     protected function resolveMethodCall(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall $node)
     {
@@ -96,6 +96,10 @@ trait ResolvesMethodCalls
             return $this->resolveResourceConditional($var, $methodName->value, $node);
         }
 
+        if (is_a($var->resolved(), 'Inertia\\ResponseFactory', true) && $prop = $this->inertiaPropFrom($methodName->value, $node)) {
+            return $prop;
+        }
+
         if ($response = $this->resolveJsonResponseCall($var, $methodName->value, $node)) {
             return $response;
         }
@@ -124,10 +128,14 @@ trait ResolvesMethodCalls
         }
 
         if (Paginators::isPaginator($var) && $result = $this->resolvePaginatorCall($var, $methodName->value, $node)) {
+            $this->rememberInPlaceChange($var, $methodName->value, $result, $node);
+
             return $result;
         }
 
         if ($result = $this->resolveCollectionCall($var, $methodName->value, $node) ?? $this->resolveQueryCall($var, $methodName->value, $node)) {
+            $this->rememberInPlaceChange($var, $methodName->value, $result, $node);
+
             return $result;
         }
 
