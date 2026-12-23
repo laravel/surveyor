@@ -5,6 +5,7 @@ namespace Laravel\Surveyor\Analyzer;
 use Illuminate\Contracts\Support\Arrayable;
 use JsonSerializable;
 use Laravel\Surveyor\Analyzed\ClassLikeResult;
+use Laravel\Surveyor\Support\Paginators;
 use Laravel\Surveyor\Types\ArrayShapeType;
 use Laravel\Surveyor\Types\ArrayType;
 use Laravel\Surveyor\Types\ClassType;
@@ -69,6 +70,10 @@ class ArrayableResolver
 
         if ($isArrayable && $analyzed->hasMethod('toArray')) {
             $returnType = $analyzed->getMethod('toArray')->returnType();
+
+            if ($returnType instanceof ArrayType && Paginators::isPaginator($type)) {
+                $returnType = Paginators::described($type, $returnType);
+            }
 
             if ($returnType instanceof ArrayType || $returnType instanceof ArrayShapeType) {
                 return $this->withNullability($returnType, $type);

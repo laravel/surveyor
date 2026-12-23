@@ -5,6 +5,7 @@ namespace Laravel\Surveyor\NodeResolvers\Expr;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Response as ResponseFacade;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule as ValidationRule;
 use Illuminate\Validation\Rules\Enum as EnumRule;
@@ -17,6 +18,7 @@ use Laravel\Surveyor\NodeResolvers\Shared\AddsValidationRules;
 use Laravel\Surveyor\NodeResolvers\Shared\ResolvesArraySubsets;
 use Laravel\Surveyor\NodeResolvers\Shared\ResolvesClosureReturnTypes;
 use Laravel\Surveyor\NodeResolvers\Shared\ResolvesEloquentAttributes;
+use Laravel\Surveyor\NodeResolvers\Shared\ResolvesJsonResponses;
 use Laravel\Surveyor\NodeResolvers\Shared\ResolvesWrappedResources;
 use Laravel\Surveyor\Support\Util;
 use Laravel\Surveyor\Types\ArrayType;
@@ -24,6 +26,7 @@ use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\MultiType;
 use Laravel\Surveyor\Types\Entities\InertiaProp;
 use Laravel\Surveyor\Types\Entities\InertiaRender;
+use Laravel\Surveyor\Types\Entities\JsonApiResourceResponse;
 use Laravel\Surveyor\Types\Entities\ResourceResponse;
 use Laravel\Surveyor\Types\Entities\View;
 use Laravel\Surveyor\Types\StringType;
@@ -35,7 +38,7 @@ use Throwable;
 
 class StaticCall extends AbstractResolver
 {
-    use AddsValidationRules, ResolvesArraySubsets, ResolvesClosureReturnTypes, ResolvesEloquentAttributes, ResolvesWrappedResources;
+    use AddsValidationRules, ResolvesArraySubsets, ResolvesClosureReturnTypes, ResolvesEloquentAttributes, ResolvesJsonResponses, ResolvesWrappedResources;
 
     public function resolve(Node\Expr\StaticCall $node)
     {
@@ -78,7 +81,7 @@ class StaticCall extends AbstractResolver
 
                 $returnTypes = array_merge(
                     $returnTypes,
-                    $this->reflector->methodReturnType($class, $methodName, $node),
+                    $this->readingArguments($node, fn () => $this->reflector->methodReturnType($class, $methodName, $node)),
                 );
             }
 
@@ -102,6 +105,10 @@ class StaticCall extends AbstractResolver
             }
         }
 
+        if ($method === 'json' && $class instanceof ClassType && $class->value === ResponseFacade::class && ! $node->isFirstClassCallable()) {
+            return $this->jsonResponseFrom($node->getArgs());
+        }
+
         if ($method === 'toArray' && $shape = $this->wrappedModelArray($node)) {
             return $shape;
         }
@@ -111,14 +118,14 @@ class StaticCall extends AbstractResolver
         if ($class instanceof ClassType && $this->entitiesFullyDescribeReturnType($class, $method, $entityReturnTypes)) {
             $described = Type::union(...$entityReturnTypes);
 
-            return $described instanceof ResourceResponse && isset($node->getArgs()[0])
+            return ($described instanceof ResourceResponse || $described instanceof JsonApiResourceResponse) && isset($node->getArgs()[0])
                 ? $this->carryAbsence($described, $this->from($node->getArgs()[0]->value))
                 : $described;
         }
 
         $returnTypes = array_merge(
             $entityReturnTypes,
-            $this->reflector->methodReturnType($class, $method, $node),
+            $this->readingArguments($node, fn () => $this->reflector->methodReturnType($class, $method, $node)),
         );
 
         return Type::union(...$returnTypes);

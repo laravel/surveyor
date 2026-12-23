@@ -2,11 +2,13 @@
 
 namespace Laravel\Surveyor\NodeResolvers\Shared;
 
+use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Request as RequestFacade;
 use Laravel\Surveyor\Analyzer\ModelAnalyzer;
 use Laravel\Surveyor\Concerns\LazilyLoadsDependencies;
+use Laravel\Surveyor\Support\Paginators;
 use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
 use Laravel\Surveyor\Types\Entities\InertiaProp;
@@ -19,7 +21,7 @@ use PhpParser\Node;
 
 trait ResolvesMethodCalls
 {
-    use AddsValidationRules, LazilyLoadsDependencies, ResolvesArraySubsets, ResolvesCollectionCalls, ResolvesResourceConditionals;
+    use AddsValidationRules, LazilyLoadsDependencies, ResolvesArraySubsets, ResolvesCollectionCalls, ResolvesJsonResponses, ResolvesResourceConditionals;
 
     protected function resolveMethodCall(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall $node)
     {
@@ -75,6 +77,10 @@ trait ResolvesMethodCalls
             return $this->resolveResourceConditional($var, $methodName->value, $node);
         }
 
+        if ($response = $this->resolveJsonResponseCall($var, $methodName->value, $node)) {
+            return $response;
+        }
+
         if ($var instanceof ResourceResponse && $methodName->value === 'resolve') {
             return $var->payload();
         }
@@ -91,16 +97,26 @@ trait ResolvesMethodCalls
             return $shape;
         }
 
+        // The contract only says mixed, but holding the lock hands back what the callback returns.
+        if (in_array($methodName->value, ['block', 'get'], true) && is_a($var->resolved(), Lock::class, true) && ! $node->isFirstClassCallable()
+            && $callback = $this->namedArgument($node->getArgs(), 'callback', $methodName->value === 'block' ? 1 : 0)) {
+            return $this->resolveClosureReturnType($callback) ?? Type::mixed();
+        }
+
+        if ($paginator = Paginators::fromMacro($var, $methodName->value)) {
+            return $paginator;
+        }
+
+        if (Paginators::isPaginator($var) && $result = $this->resolvePaginatorCall($var, $methodName->value, $node)) {
+            return $result;
+        }
+
         if ($result = $this->resolveCollectionCall($var, $methodName->value, $node)) {
             return $result;
         }
 
         $returned = Type::union(
-            ...$this->reflector->methodReturnType(
-                $var,
-                $methodName->value,
-                $node,
-            ),
+            ...$this->readingArguments($node, fn () => $this->reflector->methodReturnType($var, $methodName->value, $node)),
         );
 
         return $this->keepReceiver($var, $returned);

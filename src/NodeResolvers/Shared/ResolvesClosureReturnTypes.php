@@ -57,7 +57,7 @@ trait ResolvesClosureReturnTypes
                 $visitor = new TypeResolver($this->resolver);
                 $visitor->setScope($scope);
                 (new NodeTraverser($visitor))->traverse($expr->stmts);
-                $returnTypes = $scope->returnTypes() ?: [['type' => Type::null()]];
+                $returnTypes = $scope->returnTypes() ?: [['type' => $this->alwaysThrows($expr->stmts) ? Type::never() : Type::null()]];
             }
         } finally {
             // Resolving in the child scope leaves the shared reflector pointed at it.
@@ -69,6 +69,37 @@ trait ResolvesClosureReturnTypes
         }
 
         return Type::collapse(Type::returned($returnTypes));
+    }
+
+    /**
+     * @param  callable(): mixed  $lookup
+     */
+    protected function readingArguments(Node $call, callable $lookup): mixed
+    {
+        return $this->reflector->readingArguments(
+            $call,
+            fn (Node\Expr $argument, ?array $calledWith) => $calledWith === null
+                ? $this->from($argument)
+                : $this->resolveClosureReturnType($argument, $calledWith),
+            $lookup(...),
+        );
+    }
+
+    /**
+     * Whether a body can only end by throwing.
+     *
+     * @param  array<Node\Stmt>  $statements
+     */
+    protected function alwaysThrows(array $statements): bool
+    {
+        $last = end($statements);
+
+        if (! $last instanceof Node\Stmt\Expression) {
+            return false;
+        }
+
+        return $last->expr instanceof Node\Expr\Throw_
+            || ($last->expr instanceof Node\Expr\FuncCall && $last->expr->name instanceof Node\Name && $last->expr->name->toString() === 'abort');
     }
 
     protected function leavesContentsOut(TypeContract $declared): bool
