@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## v0.4.5 - 2026-12-23
+
+### What's Changed
+
+* Read date, year and uuid columns from migrations without a server by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/155
+
+**Full Changelog**: https://github.com/laravel/surveyor/compare/v0.4.4...v0.4.5
+
 ## v0.4.4 - 2026-12-23
 
 ### What's Changed
