@@ -60,6 +60,8 @@ class ModelAnalyzer
 
         AnalyzedCache::dependsOnTable($scope->fullPath(), $table, $hash);
 
+        $this->addRelationCounts($model, $result, $scope);
+
         if ($hash === null) {
             return;
         }
@@ -91,16 +93,6 @@ class ModelAnalyzer
                 appended: $attribute['type'] !== null || $attribute['appended'],
             ));
             $scope->state()->properties()->addManually($attribute['name'], $this->valueInPhp($attribute, $type), 0, 0, 0, 0);
-        }
-
-        foreach ($this->relationCounts($model) as $name) {
-            // A count the model documents itself keeps that type.
-            if ($result->hasProperty($name)) {
-                continue;
-            }
-
-            $result->addProperty(new PropertyResult($name, Type::int(), modelAttribute: true));
-            $scope->state()->properties()->addManually($name, Type::int(), 0, 0, 0, 0);
         }
 
         foreach ($info['relations'] as $relation) {
@@ -167,6 +159,25 @@ class ModelAnalyzer
                 ? $segments[2]
                 : Str::snake(preg_replace('/[^[:alnum:][:space:]_]/u', '', "{$relation} count *"));
         }, array_values(array_filter($counted, is_string(...))));
+    }
+
+    /**
+     * Every record has these, so they are attributes even though no column
+     * holds them. What the model says about one itself beats the count.
+     *
+     * @param  class-string<Model>  $model
+     */
+    protected function addRelationCounts(string $model, ClassLikeResult $result, Scope $scope): void
+    {
+        $casts = (new $model)->getCasts();
+
+        foreach ($this->relationCounts($model) as $name) {
+            $type = $result->property($name)?->type
+                ?? (isset($casts[$name]) ? $this->resolveCast($casts[$name]) : Type::int());
+
+            $result->addProperty(new PropertyResult($name, $type, modelAttribute: true, ignore: $this->inheritedMarker($model, $result, $name)));
+            $scope->state()->properties()->addManually($name, $type, 0, 0, 0, 0);
+        }
     }
 
     /**
