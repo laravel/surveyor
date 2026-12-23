@@ -2,7 +2,12 @@
 
 namespace Laravel\Surveyor\Analysis;
 
+use Laravel\Surveyor\Types\ArrayShapeType;
+use Laravel\Surveyor\Types\ArrayType;
+use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
+use Laravel\Surveyor\Types\MixedType;
+use Laravel\Surveyor\Types\NullType;
 use Laravel\Surveyor\Types\Type;
 use Laravel\Surveyor\Types\UnionType;
 use PhpParser\NodeAbstract;
@@ -72,18 +77,29 @@ class Condition
 
     public function setType(TypeContract $type): self
     {
-        if ($this->type instanceof UnionType) {
-            $newType = array_filter(
-                $this->type->types,
-                fn ($t) => Type::is($t, $type),
-            )[0] ?? $type;
-        } else {
-            $newType = Type::is($this->type, $type) ? $this->type : $type;
-        }
+        $newType = $this->type instanceof UnionType
+            ? $this->membersThatAre($type, $this->type)
+            : (Type::is($this->type, $type) ? $this->type : $type);
 
         $this->type = $newType;
 
         return $this;
+    }
+
+    protected function membersThatAre(TypeContract $type, UnionType $union): TypeContract
+    {
+        $members = array_filter($union->types, fn ($member) => match (true) {
+            $type instanceof ClassType => $member instanceof ClassType && is_a($member->resolved(), $type->resolved(), true),
+            $type instanceof ArrayType => Type::is($member, ArrayType::class, ArrayShapeType::class),
+            default => Type::is($member, $type),
+        });
+
+        // A member that could be anything could also be one of these.
+        if ($members === [] || Type::is($type, ArrayType::class) && collect($union->types)->contains(fn ($member) => $member instanceof MixedType)) {
+            $members[] = $type;
+        }
+
+        return Type::either(...array_map(fn ($member) => $member instanceof NullType ? $member : (clone $member)->nullable(false), array_values($members)));
     }
 
     public function removeType(TypeContract $type): self

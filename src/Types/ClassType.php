@@ -47,6 +47,52 @@ class ClassType extends AbstractType implements Contracts\Type
         return $this->constructorArguments;
     }
 
+    /** @var list<string>|null */
+    protected ?array $columns = null;
+
+    /** @var array<string, Contracts\Type> */
+    protected array $assigned = [];
+
+    /**
+     * A model loaded with only some of its columns.
+     *
+     * @param  list<string>|null  $columns
+     */
+    public function withColumns(?array $columns): static
+    {
+        $copy = clone $this;
+        $copy->columns = $columns;
+
+        return $copy;
+    }
+
+    /**
+     * @return list<string>|null
+     */
+    public function columns(): ?array
+    {
+        return $this->columns;
+    }
+
+    /**
+     * A model given an attribute its table doesn't have.
+     */
+    public function withAssigned(string $name, Contracts\Type $type): static
+    {
+        $copy = clone $this;
+        $copy->assigned[$name] = $type;
+
+        return $copy;
+    }
+
+    /**
+     * @return array<string, Contracts\Type>
+     */
+    public function assigned(): array
+    {
+        return $this->assigned;
+    }
+
     protected bool $classString = false;
 
     /**
@@ -93,6 +139,14 @@ class ClassType extends AbstractType implements Contracts\Type
 
         if ($this->contents !== null) {
             $id .= $this->contents->id();
+        }
+
+        if ($this->columns !== null) {
+            $id .= '['.implode(',', $this->columns).']';
+        }
+
+        foreach ($this->assigned as $name => $type) {
+            $id .= "+{$name}:{$type->id()}";
         }
 
         return $this->classString ? "class-string<{$id}>" : $id;

@@ -64,6 +64,10 @@ trait ResolvesPropertyFetches
             return Type::mixed();
         }
 
+        if ($node->name instanceof Node\Identifier && $assigned = $type->assigned()[$node->name->name] ?? null) {
+            return $assigned;
+        }
+
         if ($result = $this->throughHigherOrderProxy($type, fn (TypeContract $item) => $this->propertyOf($item, $node))) {
             return $result;
         }

@@ -153,7 +153,7 @@ trait ResolvesMethodCalls
             ...$this->readingArguments($node, fn () => $this->reflector->methodReturnType($var, Paginators::methodBehind($methodName->value), $node)),
         );
 
-        return $this->keepReceiver($var, $returned);
+        return $this->withSelectedColumns($var, $methodName->value, $node, $this->keepReceiver($var, $returned));
     }
 
     /**
