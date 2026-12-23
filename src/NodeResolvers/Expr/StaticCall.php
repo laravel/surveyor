@@ -4,6 +4,9 @@ namespace Laravel\Surveyor\NodeResolvers\Expr;
 
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule as ValidationRule;
+use Illuminate\Validation\Rules\Enum as EnumRule;
+use Illuminate\Validation\Rules\In as InRule;
 use Laravel\Surveyor\Analysis\Condition;
 use Laravel\Surveyor\Analyzer\ResourceAnalyzer;
 use Laravel\Surveyor\NodeResolvers\AbstractResolver;
@@ -38,6 +41,12 @@ class StaticCall extends AbstractResolver
 
         if ($class instanceof ClassType && $class->value === Validator::class && $method === 'make') {
             $this->addValidationRules($node->args[1]->value);
+        }
+
+        // Rule::enum() and Rule::in() only mean something with their arguments.
+        if ($class instanceof ClassType && $class->value === ValidationRule::class && in_array($method, ['enum', 'in'], true)) {
+            return (new ClassType($method === 'enum' ? EnumRule::class : InRule::class))
+                ->setConstructorArguments(array_map(fn ($arg) => $this->from($arg->value), $node->getArgs()));
         }
 
         if ($class instanceof UnionType) {
