@@ -2,9 +2,11 @@
 
 namespace Laravel\Surveyor\Types;
 
+use Illuminate\Support\Enumerable;
 use Laravel\Surveyor\Result\VariableState;
 use Laravel\Surveyor\Support\Util;
 use Laravel\Surveyor\Types\Contracts\CollapsibleType;
+use Laravel\Surveyor\Types\Entities\InertiaProp;
 use Throwable;
 
 class Type
@@ -285,10 +287,24 @@ class Type
         $known = self::distinct($known);
 
         if (count($types) > count(array_filter($types, fn ($type) => ! $type instanceof MixedType))) {
-            return $known === [] ? self::mixed() : new UnionType([...$known, self::mixed()]);
+            return $known === [] ? self::mixed() : self::maybeAbsent(new UnionType([...$known, self::mixed()]));
         }
 
-        return count($known) === 1 ? $known[0] : new UnionType($known);
+        return count($known) === 1 ? $known[0] : self::maybeAbsent(new UnionType($known));
+    }
+
+    /**
+     * A prop that is Inertia::optional() in one branch may be missing from the page, whatever the others send.
+     */
+    protected static function maybeAbsent(UnionType $union): UnionType
+    {
+        foreach ($union->types as $type) {
+            if ($type instanceof InertiaProp && $type->isOptional()) {
+                return $union->optional();
+            }
+        }
+
+        return $union;
     }
 
     /**
@@ -357,6 +373,12 @@ class Type
         }
 
         $declaration = self::union(...$declared);
+
+        // Naming the same model, the declaration would only bring back what the body left out.
+        if (self::declares($declaration, $returned)) {
+            return $returned->nullable($returned->isNullable() || $declaration->isNullable());
+        }
+
         $isVague = $declaration instanceof ArrayType && $declaration->value === []
             || $declaration instanceof ArrayShapeType && $declaration->valueType instanceof MixedType
             || $declaration instanceof MixedType
@@ -370,6 +392,47 @@ class Type
 
         // Of two types with the same name, union() keeps the first, and only the body's carries generics.
         return self::union(...($returned instanceof UnionType ? $returned->types : [$returned]), ...$declared);
+    }
+
+    /**
+     * Whether a declaration names what a body returns, apart from the columns and relations its models were loaded with.
+     */
+    public static function declares(Contracts\Type $declaration, Contracts\Type $returned): bool
+    {
+        $named = self::asDeclared($returned);
+
+        return $named->id() !== $returned->id() && self::covers($declaration, $named);
+    }
+
+    protected static function covers(Contracts\Type $declaration, Contracts\Type $named): bool
+    {
+        if ($declaration->id() === $named->id()) {
+            return true;
+        }
+
+        if ($named instanceof UnionType) {
+            return collect($named->types)->every(fn ($type) => self::covers($declaration, $type));
+        }
+
+        // Any collection may be declared as its parent class, with or without what it holds.
+        if (! $declaration instanceof ClassType || ! $named instanceof ClassType
+            || ! is_a($named->resolved(), $declaration->resolved(), true) || ! is_a($named->resolved(), Enumerable::class, true)) {
+            return false;
+        }
+
+        $held = array_values($named->genericTypes());
+
+        return collect(array_values($declaration->genericTypes()))
+            ->every(fn ($type, $index) => isset($held[$index]) && self::covers($type, $held[$index]));
+    }
+
+    protected static function asDeclared(Contracts\Type $type): Contracts\Type
+    {
+        return match (true) {
+            $type instanceof UnionType => self::either(...array_map(self::asDeclared(...), $type->types)),
+            $type instanceof ClassType => $type->asDeclared(),
+            default => $type,
+        };
     }
 
     public static function union(...$args): Contracts\Type
@@ -449,7 +512,7 @@ class Type
         return match (count($remaining)) {
             0 => self::mixed(),
             1 => $remaining[0],
-            default => new UnionType($remaining),
+            default => self::maybeAbsent(new UnionType($remaining)),
         };
     }
 

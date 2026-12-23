@@ -678,6 +678,10 @@ class Reflector
                 return [$inferred];
             }
 
+            if ($methodReflection !== null && $loaded = $this->loadedModels($methodReflection, $returnTypes)) {
+                return [$loaded];
+            }
+
             if (count($returnTypes) > 0) {
                 return $returnTypes;
             }
@@ -900,6 +904,34 @@ class Reflector
         $type = $this->analyzedMethod($method)?->returnType();
 
         return $type === null || $this->saysLittle([$type]) ? null : $type;
+    }
+
+    /**
+     * A declaration names the models a method returns, but can't say that only
+     * some of their columns or relations were loaded. The body can.
+     *
+     * @param  list<TypeContract>  $returnTypes
+     */
+    protected function loadedModels(ReflectionMethod $method, array $returnTypes): ?TypeContract
+    {
+        $declared = $returnTypes === [] ? null : Type::union(...$returnTypes);
+
+        if ($declared === null || ! $this->namesModel($declared)) {
+            return null;
+        }
+
+        $returned = $this->typeFromBody($method);
+
+        return $returned !== null && $returned->id() !== $declared->id() && Type::declares($declared, $returned)
+            ? $returned->nullable($returned->isNullable() || $declared->isNullable())
+            : null;
+    }
+
+    protected function namesModel(TypeContract $type): bool
+    {
+        return $type instanceof ClassType
+            ? is_subclass_of($type->resolved(), Model::class) || collect($type->genericTypes())->contains(fn ($generic) => $generic instanceof TypeContract && $this->namesModel($generic))
+            : $type instanceof UnionType && collect($type->types)->contains($this->namesModel(...));
     }
 
     /**

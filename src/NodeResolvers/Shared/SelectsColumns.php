@@ -2,6 +2,7 @@
 
 namespace Laravel\Surveyor\NodeResolvers\Shared;
 
+use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -69,9 +70,18 @@ trait SelectsColumns
      */
     protected function columnNames(array $args): ?array
     {
+        return $this->attributesNamed($this->requestedKeys($args) ?? []);
+    }
+
+    /**
+     * @param  list<string>  $columns
+     * @return list<string>|null
+     */
+    protected function attributesNamed(array $columns): ?array
+    {
         $names = [];
 
-        foreach ($this->requestedKeys($args) ?? [] as $column) {
+        foreach ($columns as $column) {
             $name = preg_match('/^[\w.]+\s+as\s+(\w+)$/i', $column, $alias) ? $alias[1] : last(explode('.', $column));
 
             if (! preg_match('/^\w+$/', $name)) {
@@ -103,12 +113,24 @@ trait SelectsColumns
      */
     protected function selecting(TypeContract $type, ?array $columns): TypeContract
     {
-        if ($type instanceof UnionType) {
-            return Type::either(...array_map(fn ($member) => $this->selecting($member, $columns), $type->types))->nullable($type->isNullable());
-        }
+        return $this->mapModels($type, fn (ClassType $model) => $model->withColumns($columns));
+    }
 
-        if ($type instanceof IntersectionType) {
-            return (new IntersectionType(array_map(fn ($member) => $this->selecting($member, $columns), $type->types)))->nullable($type->isNullable());
+    /**
+     * Changes the model a type stands for, whether alone, in a collection or behind a query.
+     *
+     * @param  Closure(ClassType): ClassType  $change
+     */
+    protected function mapModels(TypeContract $type, Closure $change): TypeContract
+    {
+        if ($type instanceof UnionType || $type instanceof IntersectionType) {
+            $members = array_map(fn ($member) => $this->mapModels($member, $change), $type->types);
+
+            if ($members === $type->types) {
+                return $type;
+            }
+
+            return ($type instanceof UnionType ? Type::either(...$members) : new IntersectionType($members))->nullable($type->isNullable());
         }
 
         if (! $type instanceof ClassType) {
@@ -116,17 +138,17 @@ trait SelectsColumns
         }
 
         if (is_subclass_of($type->resolved(), Model::class)) {
-            return $type->withColumns($columns);
+            return $change($type);
         }
 
         $generics = $type->genericTypes();
 
         // A relation also names the model it belongs to, which the query doesn't return.
         foreach ($generics as $key => $generic) {
-            $selected = $this->selecting($generic, $columns);
+            $changed = $this->mapModels($generic, $change);
 
-            if ($selected !== $generic) {
-                $generics[$key] = $selected;
+            if ($changed !== $generic) {
+                $generics[$key] = $changed;
 
                 return (clone $type)->setGenericTypes($generics);
             }
