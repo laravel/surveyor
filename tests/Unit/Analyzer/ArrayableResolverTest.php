@@ -2,14 +2,13 @@
 
 use App\DTOs\PriceDTO;
 use App\DTOs\ScalarJsonDTO;
-use Laravel\Surveyor\Analyzer\AnalyzedCache;
 use Laravel\Surveyor\Analyzer\ArrayableResolver;
 use Laravel\Surveyor\Types\ArrayType;
 use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\StringType;
 
-beforeEach(fn () => AnalyzedCache::clear());
-afterEach(fn () => AnalyzedCache::clear());
+beforeEach(fn () => forgetAnalysis());
+afterEach(fn () => forgetAnalysis());
 
 it('resolves a scalar JsonSerializable result', function () {
     $type = app(ArrayableResolver::class)->resolve(new ClassType(ScalarJsonDTO::class));

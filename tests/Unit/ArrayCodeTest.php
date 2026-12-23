@@ -1,8 +1,6 @@
 <?php
 
-use Laravel\Surveyor\Analyzer\AnalyzedCache;
-
-beforeEach(fn () => AnalyzedCache::clear());
+beforeEach(fn () => forgetAnalysis());
 
 it('follows writes into an array', function () {
     expect(returnTypesOf('

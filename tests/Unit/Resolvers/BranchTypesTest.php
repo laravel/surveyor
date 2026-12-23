@@ -4,7 +4,6 @@ use App\Http\Resources\WrappedPostResource;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Schema;
-use Laravel\Surveyor\Analyzer\AnalyzedCache;
 use Laravel\Surveyor\Analyzer\Analyzer;
 use Laravel\Surveyor\Types\ArrayShapeType;
 use Laravel\Surveyor\Types\ArrayType;
@@ -18,8 +17,8 @@ use Laravel\Surveyor\Types\UnionType;
 
 uses()->group('integration');
 
-beforeEach(fn () => AnalyzedCache::clear());
-afterEach(fn () => AnalyzedCache::clear());
+beforeEach(fn () => forgetAnalysis());
+afterEach(fn () => forgetAnalysis());
 
 function branchReturnType(string $body, string $signature = 'string $input, ?string $maybe'): TypeContract
 {

@@ -1,7 +1,6 @@
 <?php
 
 use Illuminate\Support\Collection;
-use Laravel\Surveyor\Analyzer\AnalyzedCache;
 use Laravel\Surveyor\Analyzer\Analyzer;
 use Laravel\Surveyor\Support\Iterables;
 use Laravel\Surveyor\Types\ArrayShapeType;
@@ -14,8 +13,8 @@ use Laravel\Surveyor\Types\UnionType;
 
 uses()->group('integration');
 
-beforeEach(fn () => AnalyzedCache::clear());
-afterEach(fn () => AnalyzedCache::clear());
+beforeEach(fn () => forgetAnalysis());
+afterEach(fn () => forgetAnalysis());
 
 function collectionCallType(string $expression): TypeContract
 {

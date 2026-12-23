@@ -3,11 +3,10 @@
 use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
-use Laravel\Surveyor\Analyzer\AnalyzedCache;
 use Laravel\Surveyor\Analyzer\Analyzer;
 use Laravel\Surveyor\Analyzer\ModelAnalyzer;
 
-beforeEach(fn () => AnalyzedCache::clear());
+beforeEach(fn () => forgetAnalysis());
 
 it('types each side of a ternary by what is returned, not by what is tested', function () {
     expect(returnTypesOf('

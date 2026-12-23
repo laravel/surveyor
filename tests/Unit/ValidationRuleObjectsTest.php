@@ -1,17 +1,16 @@
 <?php
 
 use Illuminate\Validation\Rules\Enum;
-use Laravel\Surveyor\Analyzer\AnalyzedCache;
 use Laravel\Surveyor\Analyzer\Analyzer;
 
 uses()->group('integration');
 
 beforeEach(function () {
-    AnalyzedCache::clear();
+    forgetAnalysis();
 });
 
 afterEach(function () {
-    AnalyzedCache::clear();
+    forgetAnalysis();
 });
 
 it('keeps rule objects that say something about the field type', function () {

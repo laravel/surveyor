@@ -1,6 +1,5 @@
 <?php
 
-use Laravel\Surveyor\Analyzer\AnalyzedCache;
 use Laravel\Surveyor\Analyzer\Analyzer;
 use Laravel\Surveyor\Types\IntType;
 use Laravel\Surveyor\Types\UnionType;
@@ -8,13 +7,13 @@ use Laravel\Surveyor\Types\UnionType;
 uses()->group('integration');
 
 beforeEach(function () {
-    AnalyzedCache::clear();
+    forgetAnalysis();
 
     app()->forgetInstance(Analyzer::class);
 });
 
 afterEach(function () {
-    AnalyzedCache::clear();
+    forgetAnalysis();
 });
 
 it('does not narrow a variable to the type a condition ruled out', function () {

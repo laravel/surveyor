@@ -5,15 +5,14 @@ use App\Http\Resources\MethodCallResource;
 use App\Support\ResourceMethodCalls;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
-use Laravel\Surveyor\Analyzer\AnalyzedCache;
 use Laravel\Surveyor\Analyzer\Analyzer;
 use Laravel\Surveyor\Types\Entities\ResourceResponse;
 use Laravel\Surveyor\Types\Type;
 
 uses()->group('integration');
 
-beforeEach(fn () => AnalyzedCache::clear());
-afterEach(fn () => AnalyzedCache::clear());
+beforeEach(fn () => forgetAnalysis());
+afterEach(fn () => forgetAnalysis());
 
 it('preserves a resource collection shape through a method call', function (string $method) {
     $type = app(Analyzer::class)->analyzeClass(ResourceMethodCalls::class)->result()->getMethod($method)->returnType();

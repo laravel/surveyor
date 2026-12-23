@@ -1,6 +1,5 @@
 <?php
 
-use Laravel\Surveyor\Analyzer\AnalyzedCache;
 use Laravel\Surveyor\Analyzer\Analyzer;
 use Laravel\Surveyor\Types\ArrayType;
 use Laravel\Surveyor\Types\Type;
@@ -8,13 +7,13 @@ use Laravel\Surveyor\Types\Type;
 uses()->group('integration');
 
 beforeEach(function () {
-    AnalyzedCache::clear();
+    forgetAnalysis();
 
     app()->forgetInstance(Analyzer::class);
 });
 
 afterEach(function () {
-    AnalyzedCache::clear();
+    forgetAnalysis();
 });
 
 describe('a method call spread or merged into an array', function () {

@@ -1,6 +1,5 @@
 <?php
 
-use Laravel\Surveyor\Analyzer\AnalyzedCache;
 use Laravel\Surveyor\Analyzer\Analyzer;
 use Laravel\Surveyor\Types\ClassType;
 use Laravel\Surveyor\Types\MixedType;
@@ -9,11 +8,11 @@ use Laravel\Surveyor\Types\NumberType;
 uses()->group('integration');
 
 beforeEach(function () {
-    AnalyzedCache::clear();
+    forgetAnalysis();
 });
 
 afterEach(function () {
-    AnalyzedCache::clear();
+    forgetAnalysis();
 });
 
 function eloquentGenericsResult()
