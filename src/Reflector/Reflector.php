@@ -180,12 +180,14 @@ class Reflector
             }
         }
 
-        return [
-            $this->getNodeResolver()->from(
-                $firstArg->value,
-                $this->scope,
-            ),
-        ];
+        $abstract = $this->getNodeResolver()->from($firstArg->value, $this->scope);
+
+        // app(Foo::class) makes a Foo, not another class name.
+        if ($abstract instanceof ClassType && $abstract->isClassString()) {
+            return [new ClassType($abstract->value)];
+        }
+
+        return [$abstract];
     }
 
     protected function handleFunctionGetClassVars(?CallLike $node): ?array
