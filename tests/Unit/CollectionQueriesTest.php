@@ -3,6 +3,7 @@
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 use Laravel\Surveyor\Analyzer\Analyzer;
+use Laravel\Surveyor\Types\Type;
 
 beforeEach(function () {
     Schema::create('boats', function (Blueprint $table) {
@@ -110,6 +111,29 @@ it('knows the counts a model always loads and only the morph targets it document
         'owner' => '?User',
         'anything' => 'mixed',
     ]);
+});
+
+it('lets the model say what one of its counts is', function () {
+    require_once createPhpFixture('namespace App\Models;
+
+/** @property 0|1 $tenders_count */
+class CountedBoatFixture extends \Illuminate\Database\Eloquent\Model
+{
+    protected $table = "boats";
+
+    protected $casts = ["has_crew" => "boolean"];
+
+    protected $withCount = ["tenders", "tenders as has_crew", "tenders as spares"];
+
+    public function tenders(): \Illuminate\Database\Eloquent\Relations\HasMany { return $this->hasMany(BoatFixture::class); }
+}');
+
+    $result = app(Analyzer::class)->analyzeClass('App\Models\CountedBoatFixture')->result();
+
+    expect(describeType($result->getProperty('has_crew')->type))->toBe('bool')
+        ->and(describeType($result->getProperty('spares')->type))->toBe('int')
+        ->and($result->getProperty('tenders_count')->type->id())->not->toBe(Type::int()->id())
+        ->and($result->getProperty('tenders_count')->modelAttribute)->toBeTrue();
 });
 
 it('reads a relation of the model a resource wraps', function () {
