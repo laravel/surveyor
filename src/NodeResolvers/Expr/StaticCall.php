@@ -141,7 +141,7 @@ class StaticCall extends AbstractResolver
             $this->readingArguments($node, fn () => $this->reflector->methodReturnType($class, $method, $node)),
         );
 
-        return $this->withSelectedColumns($class, $method, $node, Type::union(...$returnTypes));
+        return $this->withLoadedRelations($class, $method, $node, $this->withSelectedColumns($class, $method, $node, Type::union(...$returnTypes)));
     }
 
     /**

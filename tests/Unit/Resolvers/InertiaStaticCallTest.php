@@ -118,6 +118,32 @@ class DashboardController
         unlink($fixture);
     });
 
+    it('marks a prop optional when only one branch is Inertia::optional()', function (string $prop) {
+        $class = 'Tabs'.bin2hex(random_bytes(4));
+        $fixture = createPhpFixture("namespace App\\Test;
+
+use Inertia\\Inertia;
+
+class {$class}
+{
+    public function index(string \$tab)
+    {
+        {$prop}
+
+        return Inertia::render('Dashboard', ['parts' => \$parts, 'total' => \$tab === 'a' ? 1 : 2]);
+    }
+}");
+
+        $render = findInertiaRender(app(Analyzer::class)->analyze($fixture)->result()->getMethod('index')->returnType());
+
+        expect($render->data->value['parts']->isOptional())->toBeTrue()
+            ->and($render->data->value['total']->isOptional())->toBeFalse();
+    })->with([
+        'ternary' => ["\$parts = \$tab === 'parts' ? ['hull'] : Inertia::optional(fn () => ['hull']);"],
+        'match' => ["\$parts = match (\$tab) { 'parts' => ['hull'], default => Inertia::optional(fn () => ['hull']) };"],
+        'if' => ["if (\$tab === 'parts') { \$parts = ['hull']; } else { \$parts = Inertia::optional(fn () => ['hull']); }"],
+    ]);
+
     it('resolves Inertia::optional() to the callback return type marked optional', function () {
         $fixture = createPhpFixture('
 namespace App\\Test;

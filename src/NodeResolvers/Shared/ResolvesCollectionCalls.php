@@ -26,7 +26,7 @@ use ReflectionMethod;
  */
 trait ResolvesCollectionCalls
 {
-    use ResolvesArraySubsets, ResolvesClosureReturnTypes, SelectsColumns;
+    use LoadsRelations, ResolvesArraySubsets, ResolvesClosureReturnTypes;
 
     protected function resolveCollectionCall(ClassType $collection, string $method, Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall $node): ?TypeContract
     {
@@ -39,6 +39,10 @@ trait ResolvesCollectionCalls
 
         if ($contents = $this->knownContents($collection, $method, $args)) {
             return $contents;
+        }
+
+        if ($this->loadsRelations($method)) {
+            return $this->withLoadedRelations($collection, $method, $node, $collection);
         }
 
         $first = $args[0]->value ?? null;
@@ -83,7 +87,7 @@ trait ResolvesCollectionCalls
             'get' => $this->orDefault($value, $args[1]->value ?? null),
             'firstOrFail', 'sole' => $value,
             'count' => Type::int(),
-            'tap', 'each', 'load', 'loadMissing', 'loadCount', 'loadMorph' => $collection,
+            'tap', 'each', 'loadMorph' => $collection,
             default => null,
         };
     }
