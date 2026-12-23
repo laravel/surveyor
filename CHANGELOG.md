@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## v0.4.2 - 2026-12-23
+
+### What's Changed
+
+* Read enum methods, and say what a pivot holds by [@joetannenbaum](https://github.com/joetannenbaum) in https://github.com/laravel/surveyor/pull/150
+
+**Full Changelog**: https://github.com/laravel/surveyor/compare/v0.4.1...v0.4.2
+
 ## v0.4.1 - 2026-12-23
 
 ### What's Changed
