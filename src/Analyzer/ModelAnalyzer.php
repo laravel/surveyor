@@ -13,7 +13,6 @@ use Illuminate\Database\Eloquent\Casts\AsEnumArrayObject;
 use Illuminate\Database\Eloquent\Casts\AsEnumCollection;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\ModelInspector;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\MorphPivot;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
@@ -41,7 +40,7 @@ use Throwable;
 class ModelAnalyzer
 {
     public function __construct(
-        protected ModelInspector $modelInspector,
+        protected ColumnModelInspector $modelInspector,
         protected Reflector $reflector,
         protected Analyzer $analyzer,
         protected ArrayableResolver $arrayableResolver,
@@ -61,19 +60,19 @@ class ModelAnalyzer
         $result->flagUnknownColumns();
 
         $table = ModelTable::of($model);
-        $hash = ModelTable::hash($table);
+        $columns = ModelTable::columns($table) ?? [];
 
-        AnalyzedCache::dependsOnTable($scope->fullPath(), $table, $hash);
+        AnalyzedCache::dependsOnTable($scope->fullPath(), $table, ModelTable::hash($table));
 
         $this->addRelationCounts($model, $result, $scope);
 
-        if ($hash === null) {
-            return;
+        $result->flagUnknownColumns($columns === []);
+
+        if ($columns === []) {
+            $this->addCasts($model, $result, $scope);
         }
 
-        $info = $this->modelInspector->inspect($model);
-
-        $result->flagUnknownColumns(collect($info['attributes'])->whereNotNull('type')->isEmpty());
+        $info = $this->modelInspector->inspectWithColumns($model, $columns);
 
         foreach ($info['attributes'] as $attribute) {
             // An annotation is a deliberate statement about the attribute, so it beats
@@ -182,6 +181,36 @@ class ModelAnalyzer
 
             $result->addProperty(new PropertyResult($name, $type, modelAttribute: true, ignore: $this->inheritedMarker($model, $result, $name)));
             $scope->state()->properties()->addManually($name, $type, 0, 0, 0, 0);
+        }
+    }
+
+    /**
+     * A cast names a column even when the table can't be read, but not whether
+     * that column can be null.
+     *
+     * @param  class-string<Model>  $model
+     */
+    protected function addCasts(string $model, ClassLikeResult $result, Scope $scope): void
+    {
+        $instance = new $model;
+        $visible = $instance->getVisible();
+
+        foreach ($instance->getCasts() as $name => $cast) {
+            // Laravel casts the key by itself. Consumers take a known key to mean known columns.
+            if ($name === $instance->getKeyName() || $result->property($name)?->modelAttribute) {
+                continue;
+            }
+
+            $type = $this->annotatedType($result, $name) ?? $this->resolveCast($cast)->nullable();
+
+            $result->addProperty(new PropertyResult(
+                $name,
+                $type,
+                modelAttribute: true,
+                ignore: $this->inheritedMarker($model, $result, $name),
+                hidden: in_array($name, $instance->getHidden(), true) || ($visible !== [] && ! in_array($name, $visible, true)),
+            ));
+            $scope->state()->properties()->addManually($name, $this->valueInPhp(['cast' => $cast], $type), 0, 0, 0, 0);
         }
     }
 
@@ -296,7 +325,7 @@ class ModelAnalyzer
             ];
             $class = $related->getPivotClass();
             $pivot = new $class;
-            $schema = $related->getParent()->getConnection()->getSchemaBuilder()->getColumns($related->getTable());
+            $schema = ModelTable::columns(['connection' => $related->getParent()->getConnectionName(), 'name' => $related->getTable()]) ?? [];
         } catch (Throwable $e) {
             Debug::error($e, 'Reading the pivot of a relation');
 
