@@ -19,7 +19,8 @@ class PropertyResult
         public readonly bool $readOnly = false,
         public readonly bool $writeOnly = false,
         ?IgnoreMarker $ignore = null,
-        public readonly bool $serialized = true,
+        public readonly bool $hidden = false,
+        public readonly bool $appended = true,
     ) {
         $this->ignore = $ignore;
     }

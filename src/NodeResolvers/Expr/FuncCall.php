@@ -2,8 +2,10 @@
 
 namespace Laravel\Surveyor\NodeResolvers\Expr;
 
+use Illuminate\Support\Collection;
 use Laravel\Surveyor\Analysis\Condition;
 use Laravel\Surveyor\NodeResolvers\AbstractResolver;
+use Laravel\Surveyor\Support\Iterables;
 use Laravel\Surveyor\Types;
 use Laravel\Surveyor\Types\Entities\InertiaRender;
 use Laravel\Surveyor\Types\Entities\View;
@@ -36,6 +38,10 @@ class FuncCall extends AbstractResolver
 
         $name = $node->name->toString();
 
+        if ($name === 'collect' && $collected = $this->handleEntities($name, $node)) {
+            return $collected[0];
+        }
+
         $returnTypes = array_merge(
             $this->reflector->functionReturnType($name, $node),
             $this->handleEntities($name, $node),
@@ -49,8 +55,27 @@ class FuncCall extends AbstractResolver
         return match ($name) {
             'view' => $this->handleViewEntity($node),
             'inertia' => $this->handleInertiaEntity($node),
+            'collect' => $this->handleCollect($node),
             default => [],
         };
+    }
+
+    protected function handleCollect(Node\Expr\FuncCall $node): array
+    {
+        if ($node->isFirstClassCallable() || $node->getArgs() === []) {
+            return [];
+        }
+
+        $items = $this->from($node->getArgs()[0]->value);
+        $parts = Iterables::parts($items);
+
+        if ($parts === null) {
+            return [];
+        }
+
+        $collection = (new Types\ClassType(Collection::class))->setGenericTypes($parts);
+
+        return [$items instanceof Types\ArrayType && ! $items->isList() ? $collection->holding($items) : $collection];
     }
 
     protected function handleViewEntity(Node\Expr\FuncCall $node): array
