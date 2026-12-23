@@ -48,7 +48,25 @@ class ModelAnalyzer
     {
         $this->reflector->setScope($scope);
 
+        if (! (new ReflectionClass($model))->isInstantiable()) {
+            return;
+        }
+
+        // Until the table says otherwise, there are columns nobody has seen.
+        $result->flagUnknownColumns();
+
+        $table = ModelTable::of($model);
+        $hash = ModelTable::hash($table);
+
+        AnalyzedCache::dependsOnTable($scope->fullPath(), $table, $hash);
+
+        if ($hash === null) {
+            return;
+        }
+
         $info = $this->modelInspector->inspect($model);
+
+        $result->flagUnknownColumns(collect($info['attributes'])->whereNotNull('type')->isEmpty());
 
         foreach ($info['attributes'] as $attribute) {
             // An annotation is a deliberate statement about the attribute, so it beats
@@ -227,7 +245,9 @@ class ModelAnalyzer
             }
         }
 
-        return $shape === [] ? null : new ArrayType($shape);
+        return $shape === [] && ! $result->hasUnknownColumns()
+            ? null
+            : (new ArrayType($shape))->withUnknownKeys($result->hasUnknownColumns());
     }
 
     /**

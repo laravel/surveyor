@@ -25,6 +25,8 @@ class ClassLikeResult
 
     protected bool $arrayable = false;
 
+    protected bool $unknownColumns = false;
+
     /**
      * @param  list<string>  $extends
      * @param  list<string>  $implements
@@ -40,6 +42,20 @@ class ClassLikeResult
         protected EntityType $entityType,
     ) {
         //
+    }
+
+    public function flagUnknownColumns(bool $unknown = true): void
+    {
+        $this->unknownColumns = $unknown;
+    }
+
+    /**
+     * Whether this is a model whose table couldn't be read, so that it has
+     * more to it than its code shows.
+     */
+    public function hasUnknownColumns(): bool
+    {
+        return $this->unknownColumns;
     }
 
     public function entityType(): EntityType
