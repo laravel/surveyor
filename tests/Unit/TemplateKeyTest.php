@@ -10,7 +10,7 @@ it('names an object key after the template it stands for', function () {
      * @template TItem
      * @template TKey of string = 'extra'
      */
-    class CrateFixture
+    class LabelledCrateFixture
     {
         /** @return object{TKey: int, name: TItem} */
         public function open()
@@ -26,13 +26,13 @@ it('names an object key after the template it stands for', function () {
 
     class CrateReaderFixture
     {
-        /** @param CrateFixture<bool> $crate */
+        /** @param LabelledCrateFixture<bool> $crate */
         public function plain($crate)
         {
             return $crate->open();
         }
 
-        /** @param CrateFixture<bool, 'label'> $crate */
+        /** @param LabelledCrateFixture<bool, 'label'> $crate */
         public function named($crate)
         {
             return $crate->open();
