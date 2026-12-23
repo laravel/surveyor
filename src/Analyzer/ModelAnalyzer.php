@@ -299,6 +299,43 @@ class ModelAnalyzer
     }
 
     /**
+     * What a model loaded with some columns lacks, and what it has that its table doesn't.
+     *
+     * @return array{missing: list<string>, extra: array<string, TypeContract>}
+     */
+    public function differences(ClassType $model): array
+    {
+        $extra = $model->assigned();
+        $columns = $model->columns();
+
+        if ($columns === null) {
+            return ['missing' => [], 'extra' => $extra];
+        }
+
+        try {
+            $instance = new ($model->resolved());
+            ['columns' => $table, 'complete' => $complete] = ModelTable::describe(ModelTable::of($model->resolved()));
+        } catch (Throwable $e) {
+            Debug::error($e, 'Reading the columns a query left out');
+
+            return ['missing' => [], 'extra' => $extra];
+        }
+
+        // Nothing can be taken out of a type that allows any key.
+        if (! $complete || $table === []) {
+            return ['missing' => [], 'extra' => $extra];
+        }
+
+        $names = array_column($table, 'name');
+        $sent = $instance->getVisible() === [] ? $names : array_intersect($names, $instance->getVisible());
+
+        return [
+            'missing' => array_values(array_diff($sent, $instance->getHidden(), $columns, array_keys($extra))),
+            'extra' => [...array_fill_keys(array_diff($columns, $names), Type::mixed()), ...$extra],
+        ];
+    }
+
+    /**
      * What a many-to-many relation adds to each related model, under the name
      * it goes by: `pivot`, unless the relation renames it.
      *

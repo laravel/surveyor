@@ -2,8 +2,13 @@
 
 namespace Laravel\Surveyor\NodeResolvers\Shared;
 
+use Illuminate\Database\Eloquent\Model;
 use Laravel\Surveyor\Analysis\Condition;
 use Laravel\Surveyor\Result\VariableState;
+use Laravel\Surveyor\Support\Iterables;
+use Laravel\Surveyor\Types\ClassType;
+use Laravel\Surveyor\Types\Contracts\Type as TypeContract;
+use Laravel\Surveyor\Types\MixedType;
 use Laravel\Surveyor\Types\Type;
 use PhpParser\Node;
 
@@ -61,7 +66,33 @@ trait ResolvesAssigns
             $result = $result->type();
         }
 
+        $this->rememberAssignedAttribute($node->var, $result);
+
         return $this->scope->state()->add($node->var, $result);
+    }
+
+    /**
+     * Eloquent keeps whatever is assigned to a model, and sends it along with the columns.
+     */
+    protected function rememberAssignedAttribute(Node\Expr $target, TypeContract $value): void
+    {
+        if (! $target instanceof Node\Expr\PropertyFetch || ! $target->name instanceof Node\Identifier
+            || ! $target->var instanceof Node\Expr\Variable || ! is_string($target->var->name) || $target->var->name === 'this') {
+            return;
+        }
+
+        $model = $this->from($target->var);
+        $name = $target->name->name;
+
+        if (! $model instanceof ClassType || ! is_subclass_of($model->resolved(), Model::class)) {
+            return;
+        }
+
+        $known = $this->reflector->propertyType($name, $model, $target);
+
+        if ($known === null || $known instanceof MixedType) {
+            $this->scope->state()->add($target->var, $model->withAssigned($name, Iterables::widen($value))->nullable(false));
+        }
     }
 
     protected function resolveForDimFetch(Node\Expr\Assign|Node\Expr\AssignRef $node)

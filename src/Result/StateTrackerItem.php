@@ -78,11 +78,11 @@ class StateTrackerItem
     {
         $currentType = $this->getAtLine($name, $node)?->type();
 
-        if ($currentType !== null && Type::is($currentType, $type)) {
+        if ($currentType !== null && ! $type instanceof UnionType && Type::is($currentType, $type)) {
             return;
         }
 
-        if ($currentType instanceof UnionType) {
+        if ($currentType instanceof UnionType && ! $type instanceof UnionType) {
             $newType = array_filter(
                 $currentType->types,
                 fn ($t) => Type::is($t, get_class($type)),
