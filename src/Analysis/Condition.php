@@ -104,6 +104,12 @@ class Condition
 
     public function removeType(TypeContract $type): self
     {
+        if ($type instanceof NullType) {
+            $this->type = Type::withoutNull($this->type) ?? Type::mixed();
+
+            return $this;
+        }
+
         if ($this->type instanceof UnionType) {
             $newType = Type::union(...array_filter(
                 $this->type->types,
