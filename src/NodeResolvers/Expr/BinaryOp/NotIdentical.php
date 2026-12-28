@@ -4,6 +4,8 @@ namespace Laravel\Surveyor\NodeResolvers\Expr\BinaryOp;
 
 use Laravel\Surveyor\Analysis\Condition;
 use Laravel\Surveyor\NodeResolvers\AbstractResolver;
+use Laravel\Surveyor\Result\VariableState;
+use Laravel\Surveyor\Types\NullType;
 use Laravel\Surveyor\Types\Type;
 use PhpParser\Node;
 
@@ -19,17 +21,21 @@ class NotIdentical extends AbstractResolver
         $left = $node->left;
         $right = $node->right;
 
-        if ($left instanceof Node\Expr\Variable && $right instanceof Node\Expr\Variable) {
+        $state = $this->scope->state();
+        $leftTracked = $state->canHandle($left);
+        $rightTracked = $state->canHandle($right);
+
+        if ($leftTracked && $rightTracked) {
             return;
         }
 
         $variable = null;
         $other = [];
 
-        if ($left instanceof Node\Expr\Variable) {
+        if ($leftTracked) {
             $variable = $left;
             $other = [$right];
-        } elseif ($right instanceof Node\Expr\Variable) {
+        } elseif ($rightTracked) {
             $variable = $right;
             $other = [$left];
         } else {
@@ -48,7 +54,20 @@ class NotIdentical extends AbstractResolver
                     return;
                 }
 
-                return new Condition($variable, $type);
+                if ($type instanceof VariableState) {
+                    $type = $type->type();
+                }
+
+                $currentType = $state->getAtLine($variable)?->type() ?? Type::mixed();
+
+                $condition = Condition::from($variable, $currentType)
+                    ->whenFalse(fn (Condition $c) => $c->type = $type);
+
+                if ($type instanceof NullType) {
+                    $condition->whenTrue(fn (Condition $c) => $c->removeType($type));
+                }
+
+                return $condition;
             }
         }
     }
